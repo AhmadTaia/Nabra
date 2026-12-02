@@ -5,7 +5,7 @@ config.json.tmp
 # your personal dictionary
 words.txt
 # logs and local tooling
-sawt.log
+nabra.log
 *.log
 .venv/
 __pycache__/

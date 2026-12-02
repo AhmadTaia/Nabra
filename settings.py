@@ -1,10 +1,10 @@
-"""Sawt settings window: API key (with a step-by-step guide), shortcuts and modes, bubble colours and sounds,
+"""Nabra settings window: API key (with a step-by-step guide), shortcuts and modes, bubble colours and sounds,
 and where notes are saved. Writes config.json.
 
 Frosted glass like the AI helper's card: a heavily blurred, tinted snapshot of the screen behind it, with a milky
 veil, fine grain and a soft glow in the logo's colours. Every control is drawn into that picture (PIL) and redrawn
 on hover, press and focus; clicks are matched against the controls' boxes. Tk only draws text and the text fields.
-Run it with Sawt Settings.bat (Sawt also opens it on first start, when there is no API key yet).
+Run it with Nabra Settings.bat (Nabra also opens it on first start, when there is no API key yet).
 """
 import colorsys, ctypes, glob, json, math, os, subprocess, sys, threading, time, urllib.error, urllib.request, webbrowser
 import tkinter as tk
@@ -33,10 +33,10 @@ def box(x0, y0, x1, y1):
 
 W, H, L, R = px(480), px(640), 28, 452  # L/R: content edges, in 96-dpi px like every layout number below
 TEXT, MUTED, FAINT, LINK, ERR, OK = "#ffffff", "#d3d0de", "#a9a5b8", "#b7d6ff", "#ffb4b4", "#a8f0c0"
-SILVER = "#dcdde3"  # the quiet italic "Restarting Sawt…" after Save
+SILVER = "#dcdde3"  # the quiet italic "Restarting Nabra…" after Save
 BLUE, VIOLET, FOCUS = (104, 196, 240), (138, 126, 246), (150, 196, 255)  # from the logo
 MODIFIERS = {29, 42, 54, 56, 64, 91, 92}  # Ctrl, Shift, Alt, Win, and the Copilot key's extra 64: never a shortcut
-ESC, BACKSPACE = 1, 14  # Esc cancels a key pick; Backspace is Sawt's "erase last dictation" key
+ESC, BACKSPACE = 1, 14  # Esc cancels a key pick; Backspace is Nabra's "erase last dictation" key
 KEY_NAMES = {110: "Copilot", 93: "Menu"}  # nicer than keyboard's names for these two
 ENV_KEY = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
 KEY_PAGE = "https://aistudio.google.com/apikey"
@@ -59,7 +59,7 @@ TARGETS = (("obsidian", "Obsidian"), ("folder", "Folder"), ("notion", "Notion"))
 STEPS = ((170, "Open Google AI Studio", "Sign in with any Google account."),
          (226, "Click “Create API key”", "Pick any project, or let it make one for you. It's free."),
          (282, "Copy the key and paste it below", "It starts with AIza. It is saved only on this PC."),
-         (482, "Press Save", "Sawt starts in the background. Hold your dictate key and talk."))
+         (482, "Press Save", "Nabra starts in the background. Hold your dictate key and talk."))
 TAB_TRACK, SAVE = (L, 72, R, 106), (R - 116, 582, R, 618)
 
 
@@ -136,7 +136,7 @@ ORIGINAL_HUES = dict(pill.HUES)
 
 
 def bubble_art(mode, color):
-    """What Sawt's bubble looks like in this mode and colour: pill.render's own frame, un-premultiplied."""
+    """What Nabra's bubble looks like in this mode and colour: pill.render's own frame, un-premultiplied."""
     pill.HUES[mode] = ORIGINAL_HUES[mode] if color == config.DEFAULTS["colors"][mode] else pill.hues(color)
     frame = pill.render(39 * S, 20 * S, "notes" if mode == "notes" else "recording", 1.3, 0.6, mode == "notes",
                         (0.3, 0.4, 0.3), mode == "ask")
@@ -259,7 +259,7 @@ def toggle_art(pos, state=None):
 
 
 def add_shortcuts():
-    """Start menu entries "Sawt" and "Sawt Settings" with the logo, made once if missing: both a search away."""
+    """Start menu entries "Nabra" and "Nabra Settings" with the logo, made once if missing: both a search away."""
     folder = os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs")
     pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
     pythonw = pythonw if os.path.exists(pythonw) else sys.executable
@@ -267,24 +267,24 @@ def add_shortcuts():
     script = "".join(
         f"$l=$s.CreateShortcut({q(link)});$l.TargetPath={q(pythonw)};$l.Arguments={q(target)};"
         f"$l.WorkingDirectory={q(HERE)};$l.IconLocation={q(os.path.join(HERE, 'logo.ico') + ',0')};$l.Save();"
-        for name, target in (("Sawt", "sawt.py"), ("Sawt Settings", "settings.py"))
+        for name, target in (("Nabra", "nabra.py"), ("Nabra Settings", "settings.py"))
         for link in [os.path.join(folder, name + ".lnk")] if not os.path.exists(link))
     if script and os.path.isdir(folder):
         subprocess.run(["powershell", "-NoProfile", "-Command", "$s=New-Object -ComObject WScript.Shell;" + script],
                        timeout=30, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
-def sawt_running():
-    h = ctypes.windll.kernel32.OpenMutexW(0x00100000, False, "SawtSingleInstance")  # SYNCHRONIZE; sawt.main makes it
+def nabra_running():
+    h = ctypes.windll.kernel32.OpenMutexW(0x00100000, False, "NabraSingleInstance")  # SYNCHRONIZE; nabra.main makes it
     if h:
         ctypes.windll.kernel32.CloseHandle(h)
     return bool(h)
 
 
-def sawt_busy():
-    """True while the notetaker is recording or still writing a note (from sawt.log): a restart would lose it."""
+def nabra_busy():
+    """True while the notetaker is recording or still writing a note (from nabra.log): a restart would lose it."""
     try:
-        path = os.path.join(HERE, "sawt.log")
+        path = os.path.join(HERE, "nabra.log")
         with open(path, encoding="utf-8", errors="replace") as f:
             f.seek(max(0, os.path.getsize(path) - 20000))
             lines = f.read().splitlines()
@@ -300,22 +300,22 @@ def sawt_busy():
     return False
 
 
-def restart_sawt():
-    """Stop the running Sawt (only the pythonw running sawt.py, not this window) and start it again."""
+def restart_nabra():
+    """Stop the running Nabra (only the pythonw running nabra.py, not this window) and start it again."""
     subprocess.run(["powershell", "-NoProfile", "-Command",
                     "Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | "
-                    "Where-Object { $_.CommandLine -like '*sawt.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"],
+                    "Where-Object { $_.CommandLine -like '*nabra.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"],
                    timeout=30, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
     for _ in range(50):  # the old copy's single-instance lock goes when it exits
-        if not sawt_running():
+        if not nabra_running():
             break
         time.sleep(0.1)
-    start_sawt()
+    start_nabra()
 
 
-def start_sawt():
+def start_nabra():
     pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-    subprocess.Popen([pythonw if os.path.exists(pythonw) else sys.executable, os.path.join(HERE, "sawt.py")], cwd=HERE)
+    subprocess.Popen([pythonw if os.path.exists(pythonw) else sys.executable, os.path.join(HERE, "nabra.py")], cwd=HERE)
 
 
 def check_key(key):
@@ -355,7 +355,7 @@ class Settings:
         x, y = (top.winfo_screenwidth() - W) // 2, max(0, (top.winfo_screenheight() - H) // 2 - px(20))
         self.base, self.raw = glass(x, y)
         self.mask, self.rim = card_edges()
-        top.title("Sawt settings")
+        top.title("Nabra settings")
         top.overrideredirect(True)
         top.attributes("-topmost", True)
         top.geometry(f"{W}x{H}+{x}+{y}")
@@ -374,7 +374,7 @@ class Settings:
         self.logo = ImageTk.PhotoImage(self.logo_img.resize((px(40), px(40)), Image.LANCZOS),
                                        master=top)
         c.create_image(px(L - 2), px(18), image=self.logo, anchor="nw")
-        self.text(None, L + 46, 7, "Sawt", font=(self.brand, 23, "bold italic"))
+        self.text(None, L + 46, 7, "Nabra", font=(self.brand, 23, "bold italic"))
         self.text(None, L + 49, 52, spaced("Settings"), font=(self.med, 7), fill=FAINT)
         close = self.text(None, R - 6, 37, "✕", font=("Segoe UI", 11), fill=MUTED, anchor="center")
         self.hit(None, (R - 22, 22, R + 10, 52), self.close, close, MUTED)
@@ -401,7 +401,7 @@ class Settings:
     # ---- pages ----
     def build_start(self):
         t = "start"
-        self.text(t, L, 118, "Sawt turns your voice into text with Google's Gemini. It needs your own free API key, "
+        self.text(t, L, 118, "Nabra turns your voice into text with Google's Gemini. It needs your own free API key, "
                              "and getting one takes about a minute.", fill=MUTED, width=px(R - L))
         for i, (y, title, sub) in enumerate(STEPS, 1):
             self.text(t, L + 13, y + 13, str(i), font=(self.semi, 10), anchor="center")
@@ -418,7 +418,7 @@ class Settings:
         if ENV_KEY and not self.cfg["api_key"]:
             self.text(t, L, 432, "Already set up on this PC: leave the box empty to keep using the "
                                  "GEMINI_API_KEY environment variable.", font=(self.font, 9), fill=FAINT, width=px(R - L))
-        self.text(t, L, 538, "The free tier has a daily limit that is plenty for dictation. If Sawt starts beeping "
+        self.text(t, L, 538, "The free tier has a daily limit that is plenty for dictation. If Nabra starts beeping "
                              "errors late in the day, the limit was reached; it resets the next day.",
                   font=(self.font, 9), fill=FAINT, width=px(R - L))
 
@@ -433,8 +433,8 @@ class Settings:
             self.key_text[mode] = self.text(t, R - 83, y + 58, self.key_label(mode), font=(self.med, 10),
                                             anchor="center")
             self.hit(t, (R - 150, y + 45, R - 16, y + 71), lambda m=mode: self.pick_key(m))
-        self.text(t, L, 392, "Pick keys you don't use for anything else: Sawt hides them from other apps. "
-                             "Save restarts Sawt with the new keys.", font=(self.font, 9), fill=FAINT, width=px(R - L))
+        self.text(t, L, 392, "Pick keys you don't use for anything else: Nabra hides them from other apps. "
+                             "Save restarts Nabra with the new keys.", font=(self.font, 9), fill=FAINT, width=px(R - L))
         self.text(t, L, 436, "To erase the last dictation, tap Backspace while you hold the dictate key. "
                              "A mode that is switched off leaves its key to your other apps.",
                   font=(self.font, 9), fill=FAINT, width=px(R - L))
@@ -460,7 +460,7 @@ class Settings:
         self.hit(t, (R - 50, 326, R, 352), self.reset_color, reset)
         self.text(t, SLIDER[0], 360, "Drag on the wheel to pick a colour.", font=(self.font, 9), fill=FAINT)
         self.text(t, L, 410, spaced("Sounds"), font=(self.med, 8), fill=FAINT)
-        self.text(t, L, 498, "Sawt beeps when the notetaker starts or stops and when something goes wrong. "
+        self.text(t, L, 498, "Nabra beeps when the notetaker starts or stops and when something goes wrong. "
                              "Click a set to hear it.", font=(self.font, 9), fill=FAINT, width=px(R - L))
 
     def build_notes(self):
@@ -974,7 +974,7 @@ class Settings:
         self.draw()
         got = []
 
-        def read():  # keyboard's own hook: Tk can't see scan codes, and Sawt's hook uses them
+        def read():  # keyboard's own hook: Tk can't see scan codes, and Nabra's hook uses them
             while True:
                 ev = keyboard.read_event()
                 if ev.event_type == "down" and ev.scan_code not in MODIFIERS:
@@ -1023,18 +1023,18 @@ class Settings:
             add_shortcuts()
         except Exception:  # a convenience only: settings are already saved
             pass
-        if not sawt_running():
-            start_sawt()
-            self.say("Starting Sawt…", SILVER, italic=True)
+        if not nabra_running():
+            start_nabra()
+            self.say("Starting Nabra…", SILVER, italic=True)
             return self.top.after(1200, self.close)
-        if sawt_busy():
-            return self.say("Saved. Sawt is recording a note: stop it, then press Save again to restart Sawt.")
-        self.say("Restarting Sawt…", SILVER, italic=True)
+        if nabra_busy():
+            return self.say("Saved. Nabra is recording a note: stop it, then press Save again to restart Nabra.")
+        self.say("Restarting Nabra…", SILVER, italic=True)
         done = []
 
         def run():
             try:
-                restart_sawt()
+                restart_nabra()
                 done.append(None)
             except Exception as e:  # settings are saved either way
                 done.append(e)
@@ -1044,12 +1044,12 @@ class Settings:
                 return self.top.after(100, wait)
             if done[0] is None:
                 return self.top.after(500, self.close)
-            self.say(f"Saved, but Sawt didn't restart ({done[0]}). Start it from the Start menu.", ERR)
+            self.say(f"Saved, but Nabra didn't restart ({done[0]}). Start it from the Start menu.", ERR)
         threading.Thread(target=run, daemon=True).start()
         wait()
 
 
 if __name__ == "__main__":
-    ctypes.windll.kernel32.CreateMutexW(None, False, "SawtSettingsWindow")
-    if ctypes.windll.kernel32.GetLastError() != 183:  # already open (a second click on Sawt): keep just the one window
+    ctypes.windll.kernel32.CreateMutexW(None, False, "NabraSettingsWindow")
+    if ctypes.windll.kernel32.GetLastError() != 183:  # already open (a second click on Nabra): keep just the one window
         Settings().top.mainloop()

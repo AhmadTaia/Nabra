@@ -164,13 +164,13 @@ class Pill:
     def __init__(self):
         self._proc = WNDPROC(self._wndproc)  # keep a reference: ctypes callbacks die if garbage-collected
         hinst = kernel32.GetModuleHandleW(None)
-        user32.RegisterClassW(ctypes.byref(WNDCLASSW(lpfnWndProc=self._proc, hInstance=hinst, lpszClassName="SawtPill")))
+        user32.RegisterClassW(ctypes.byref(WNDCLASSW(lpfnWndProc=self._proc, hInstance=hinst, lpszClassName="NabraPill")))
         ex = 0x80000 | 0x8 | 0x80 | 0x08000000 | 0x20  # LAYERED | TOPMOST | TOOLWINDOW | NOACTIVATE | TRANSPARENT
         self.hw, self.hh = SIZES["idle"][0] * S, SIZES["idle"][1] * S
         self.floor = floor_y()
         self.bottom = self.floor - MARGIN * S  # pill's lower edge, eased toward its target every frame
         self.pos = wt.POINT((user32.GetSystemMetrics(0) - W) // 2, int(self.bottom - self.hh - H / 2))
-        self.hwnd = user32.CreateWindowExW(ex, "SawtPill", "Sawt", 0x80000000, self.pos.x, self.pos.y, W, H,
+        self.hwnd = user32.CreateWindowExW(ex, "NabraPill", "Nabra", 0x80000000, self.pos.x, self.pos.y, W, H,
                                            None, None, hinst, None)
         self.screen_dc = user32.GetDC(None)
         self.mem_dc = gdi32.CreateCompatibleDC(self.screen_dc)

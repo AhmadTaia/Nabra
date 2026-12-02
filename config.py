@@ -1,4 +1,4 @@
-"""Sawt's settings: config.json beside the code (git ignores it). Edit it with settings.py (Sawt Settings.bat)."""
+"""Nabra's settings: config.json beside the code (git ignores it). Edit it with settings.py (Nabra Settings.bat)."""
 import json, os, re
 try:
     import winsound
@@ -12,7 +12,7 @@ DEFAULTS = {
     "notes_key": 93, "notes_name": "Fn+Copilot (Menu)",
     "ask_key": 0, "ask_name": "",                            # AI helper: its own key, or 0 = Alt + the dictate key
     "notes_to": "folder",          # "obsidian", "folder" or "notion"
-    "notes_folder": os.path.join(os.path.expanduser("~"), "Documents", "Sawt Notes"),
+    "notes_folder": os.path.join(os.path.expanduser("~"), "Documents", "Nabra Notes"),
     "notion_token": "", "notion_page": "",
     "name_fixes": [],              # [[regex, replacement], ...] for names the model keeps misspelling
     "modes": {"dictate": True, "notes": True, "ask": True},  # a mode that is off leaves its key to other apps

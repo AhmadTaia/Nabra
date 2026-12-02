@@ -1,4 +1,4 @@
-"""Sawt: hold the Copilot key to dictate (English), press Fn+Copilot to toggle the notetaker.
+"""Nabra: hold the Copilot key to dictate (English), press Fn+Copilot to toggle the notetaker.
 
 Speech-to-text runs on Gemini: local Whisper engines are blocked by Smart App Control on this PC.
 """
@@ -36,7 +36,7 @@ MIN_SECONDS = 0.3
 # 100 ms first, so short key clicks and bumps fade out while even quiet, sustained speech stays above threshold.
 # Measured on this mic: 5 quiet-room takes stay at 0 s, near-whisper speech (peak ~0.02) passes.
 VAD_FRAME, VAD_SMOOTH, VAD_MIN_RMS, MIN_VOICED = RATE // 50, 5, 0.0025, 0.15  # a key click scores 0.14 s, a short quiet word 0.2 s
-MIN_PEAK = 0.01  # this room never peaks above ~0.002; normal-volume speech peaks at 0.02+ (from sawt.log)
+MIN_PEAK = 0.01  # this room never peaks above ~0.002; normal-volume speech peaks at 0.02+ (from nabra.log)
 MIN_NOTE_WORDS = 8          # shorter notes ("Hello.") are accidental presses: not saved to Obsidian
 CHUNK_SECONDS = 300         # Gemini inline audio is capped at 20 MB per request; 5 min of WAV is ~10 MB
 
@@ -459,7 +459,7 @@ def paste(text, backspaces=0):
         pyperclip.copy(old)
 
 
-# Mechvibes (keyboard click sounds) stays muted while typing and plays only while a Sawt key is held.
+# Mechvibes (keyboard click sounds) stays muted while typing and plays only while a Nabra key is held.
 # Mechvibes has no mute hotkey, so this flips its Windows per-app mute, like the Volume Mixer does.
 MECH_TAIL = 0.25  # keep sound on briefly after the key is released so the release click plays
 _mech_requests = queue.Queue()
@@ -492,7 +492,7 @@ def mechvibes_worker():
 
 
 # ---------------- keyboard language switching ----------------
-# shortcut: Windows' own Alt+Shift / Win+Space switcher (ctfmon) is stuck on this PC, so Sawt does it;
+# shortcut: Windows' own Alt+Shift / Win+Space switcher (ctfmon) is stuck on this PC, so Nabra does it;
 # it checks first whether Windows already switched, so it stays harmless once ctfmon works again.
 ALTS, SHIFTS, WINS, SPACE = {56, 57400}, {42, 54}, {91, 92}, 57
 _lang = {"armed": False}
@@ -551,7 +551,7 @@ def previous_dictation():
     return _last["text"] if fresh and same_window and not _last["typed"] else ""
 
 
-_shortcut_down = set()  # Sawt keys currently held (swallowed, apps never see them)
+_shortcut_down = set()  # Nabra keys currently held (swallowed, apps never see them)
 
 
 def held():
@@ -564,7 +564,7 @@ def mask_start():  # sent off-hook
 
 
 def shortcut_blocker(on_notes):
-    """Blocking key hook that swallows only the two Sawt keys and passes everything else untouched.
+    """Blocking key hook that swallows only the two Nabra keys and passes everything else untouched.
     (keyboard.add_hotkey(suppress=True) held back and replayed modifiers, which broke other shortcuts.)"""
     def hook(event):
         sc = event.scan_code
@@ -601,7 +601,7 @@ def shortcut_blocker(on_notes):
             return False
         if event.event_type == "up" and sc in _shortcut_down:
             _shortcut_down.discard(sc)
-            _mech_requests.put(True)  # either Sawt key released: mute again
+            _mech_requests.put(True)  # either Nabra key released: mute again
             return False
         return True
     return hook
@@ -658,7 +658,7 @@ def beep(event):  # "error", "notes_on" or "notes_off", in the sound set chosen 
 
 
 def erase_last():
-    """Sawt+Backspace: remove the last dictation, so a bad one can simply be said again."""
+    """Nabra+Backspace: remove the last dictation, so a bad one can simply be said again."""
     same_window = ctypes.windll.user32.GetForegroundWindow() == _last["window"]
     if not (_last["undo"] and same_window and not _last["typed"]):  # typed or clicked since: counts would be wrong
         beep("error")
@@ -683,7 +683,7 @@ def dictate_loop():
             chunks, held_samples = listen(rec)
         try:
             if _last["erase"]:
-                pass  # Sawt+Backspace: the key hook erases, nothing to transcribe
+                pass  # Nabra+Backspace: the key hook erases, nothing to transcribe
             elif state["ask"] and held_samples >= RATE * MIN_SECONDS:
                 state["mode"] = "working"
                 started = time.time()
@@ -834,14 +834,14 @@ class Notetaker:
 
 def main():
     if sys.stdout is None:  # started with pythonw (no console): keep a log so failures are visible
-        sys.stdout = sys.stderr = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sawt.log"),
+        sys.stdout = sys.stderr = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "nabra.log"),
                                        "a", encoding="utf-8", buffering=1)
-    ctypes.windll.kernel32.CreateMutexW(None, False, "SawtSingleInstance")
+    ctypes.windll.kernel32.CreateMutexW(None, False, "NabraSingleInstance")
     if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS: a second copy would paste twice
-        # opened again (taskbar, Start, desktop): Sawt has no window of its own, so show its settings instead
+        # opened again (taskbar, Start, desktop): Nabra has no window of its own, so show its settings instead
         subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.py")])
-        sys.exit("Sawt is already running: opened the settings window.")
-    if not API_KEY:  # first run: the settings window asks for the key, then starts Sawt again
+        sys.exit("Nabra is already running: opened the settings window.")
+    if not API_KEY:  # first run: the settings window asks for the key, then starts Nabra again
         subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.py")])
         sys.exit("No Gemini API key yet: opened the settings window.")
     keyboard.hook(shortcut_blocker(Notetaker().toggle), suppress=True)

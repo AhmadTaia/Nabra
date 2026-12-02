@@ -1,7 +1,7 @@
 import json
 import io, wave
 import numpy as np
-from sawt import RATE, clean_fillers, is_silent, join_edit, mix, safe_name, wav_bytes
+from nabra import RATE, clean_fillers, is_silent, join_edit, mix, safe_name, wav_bytes
 
 # follow-up dictations: previous was pasted as "Hello. " (text + trailing space)
 assert join_edit("Hello.", ", how are you?", True) == (2, ", how are you? ")   # "Hello, how are you? "
@@ -26,14 +26,14 @@ m = mix(np.ones(3, np.float32), np.ones(5, np.float32) * 0.5)
 assert len(m) == 5 and m[0] == 1.0 and m[4] == 0.5
 assert safe_name('Plan: Q1/Q2 "roadmap"?') == "Plan Q1Q2 roadmap"
 assert safe_name("اجتماع الفريق") == "اجتماع الفريق"
-import re, sawt, config  # name_fixes from config.json: sound-alikes -> the user's spelling, in order
-_fixes, sawt.NAME_FIXES = sawt.NAME_FIXES, [(re.compile(r"\bj[ao]h?n+ sm[iy]the?\b", re.I), "Jon Smyth"),
+import re, nabra, config  # name_fixes from config.json: sound-alikes -> the user's spelling, in order
+_fixes, nabra.NAME_FIXES = nabra.NAME_FIXES, [(re.compile(r"\bj[ao]h?n+ sm[iy]the?\b", re.I), "Jon Smyth"),
                                             (re.compile(r"\bj[ao]h?n+\b", re.I), "Jon")]
 for heard in ("John Smith", "jonn smyth", "Jan Smithe", "Jon Smyth"):
     assert clean_fillers(f"My name is {heard}.") == "My name is Jon Smyth.", heard
 assert clean_fillers("Jan's here, Jonn.") == "Jon's here, Jon."
 assert clean_fillers("Johnny ate the jam.") == "Johnny ate the jam."  # real words untouched
-sawt.NAME_FIXES = _fixes
+nabra.NAME_FIXES = _fixes
 assert config.notion_id("https://www.notion.so/My-Notes-0123456789abcdef0123456789ABCDEF?pvs=4") == "0123456789abcdef0123456789abcdef"
 assert config.notion_id("01234567-89ab-cdef-0123-456789abcdef") == "0123456789abcdef0123456789abcdef"
 assert config.notion_id("https://www.notion.so/My-Notes") == ""
@@ -50,58 +50,58 @@ word = room.copy(); word[8000:11200] += 0.025 * np.sin(np.arange(3200) * 0.2)  #
 assert not is_silent(word)
 with wave.open(io.BytesIO(wav_bytes(np.full(RATE, 2.0, np.float32)))) as w:  # out-of-range input is clipped
     assert w.getframerate() == RATE and w.getnframes() == RATE
-import threading, keyboard, sawt
+import threading, keyboard, nabra
 fired = threading.Semaphore(0)
-block = sawt.shortcut_blocker(fired.release)
+block = nabra.shortcut_blocker(fired.release)
 key = lambda sc, kind: type("E", (), {"scan_code": sc, "event_type": kind})()
 assert block(key(93, "down")) is False and block(key(93, "down")) is False  # Fn+Copilot swallowed, repeat too
 assert block(key(93, "up")) is False
-assert [sawt._mech_requests.get_nowait() for _ in range(2)] == [False, True]  # notes key clicks too
-assert block(key(110, "down")) is False and sawt.held()          # Copilot held = dictating
-assert sawt._mech_requests.get_nowait() is False                 # Mechvibes unmuted while held
-real_erase, erased = sawt.erase_last, threading.Semaphore(0)
-sawt.erase_last = erased.release
-assert block(key(14, "down")) is False and erased.acquire(timeout=1)  # Sawt+Backspace: swallowed, erases at once
+assert [nabra._mech_requests.get_nowait() for _ in range(2)] == [False, True]  # notes key clicks too
+assert block(key(110, "down")) is False and nabra.held()          # Copilot held = dictating
+assert nabra._mech_requests.get_nowait() is False                 # Mechvibes unmuted while held
+real_erase, erased = nabra.erase_last, threading.Semaphore(0)
+nabra.erase_last = erased.release
+assert block(key(14, "down")) is False and erased.acquire(timeout=1)  # Nabra+Backspace: swallowed, erases at once
 assert block(key(14, "down")) is False and not erased.acquire(timeout=0.2)  # key repeat: no second erase
 assert block(key(14, "up")) is False
-sawt.erase_last = real_erase
-assert block(key(110, "up")) is False and not sawt.held()
-assert sawt._mech_requests.get_nowait() is True
+nabra.erase_last = real_erase
+assert block(key(110, "up")) is False and not nabra.held()
+assert nabra._mech_requests.get_nowait() is True
 assert block(key(14, "down")) is True                           # plain Backspace still types
-assert block(key(56, "down")) is True and sawt._mech_requests.empty()     # Alt passes, no Mechvibes sound
+assert block(key(56, "down")) is True and nabra._mech_requests.empty()     # Alt passes, no Mechvibes sound
 assert block(key(2, "down")) is True and block(key(91, "down")) is True   # other keys pass
 assert fired.acquire(timeout=1) and not fired.acquire(timeout=0.2)        # notes toggled exactly once
-real_modes, sawt.MODES = sawt.MODES, {"dictate": False, "notes": False, "ask": True}
-real_alt, sawt.alt_down = sawt.alt_down, lambda: False
-assert block(key(110, "down")) is True and not sawt.held()        # dictation off: the key goes to other apps
+real_modes, nabra.MODES = nabra.MODES, {"dictate": False, "notes": False, "ask": True}
+real_alt, nabra.alt_down = nabra.alt_down, lambda: False
+assert block(key(110, "down")) is True and not nabra.held()        # dictation off: the key goes to other apps
 assert block(key(93, "down")) is True and not fired.acquire(timeout=0.2)  # notetaker off: same
-sawt.alt_down = lambda: True
-assert block(key(110, "down")) is False and sawt.held() and sawt.state["ask"]  # AI helper still on
+nabra.alt_down = lambda: True
+assert block(key(110, "down")) is False and nabra.held() and nabra.state["ask"]  # AI helper still on
 assert block(key(110, "up")) is False
-sawt.MODES = dict(sawt.MODES, ask=False)
-assert block(key(110, "down")) is True and not sawt.held()        # Alt+key with the helper off: passes too
-sawt.MODES, sawt.state["ask"] = real_modes, False
-sawt.alt_down = real_alt
-sawt._lang.pop("talk", None)  # that AI-helper press would swallow the next language switch
-while not sawt._mech_requests.empty():
-    sawt._mech_requests.get_nowait()
-real_ask, sawt.ASK_SCAN = sawt.ASK_SCAN, 88  # the AI helper on its own key (F12)
-sawt.alt_down = lambda: False
-assert block(key(88, "down")) is False and sawt.held() and sawt.state["ask"]  # its own key asks, no Alt needed
-assert block(key(88, "up")) is False and not sawt.held()
-sawt.alt_down = lambda: True
-assert block(key(110, "down")) is False and not sawt.state["ask"]  # with its own key, Alt + Dictate just dictates
+nabra.MODES = dict(nabra.MODES, ask=False)
+assert block(key(110, "down")) is True and not nabra.held()        # Alt+key with the helper off: passes too
+nabra.MODES, nabra.state["ask"] = real_modes, False
+nabra.alt_down = real_alt
+nabra._lang.pop("talk", None)  # that AI-helper press would swallow the next language switch
+while not nabra._mech_requests.empty():
+    nabra._mech_requests.get_nowait()
+real_ask, nabra.ASK_SCAN = nabra.ASK_SCAN, 88  # the AI helper on its own key (F12)
+nabra.alt_down = lambda: False
+assert block(key(88, "down")) is False and nabra.held() and nabra.state["ask"]  # its own key asks, no Alt needed
+assert block(key(88, "up")) is False and not nabra.held()
+nabra.alt_down = lambda: True
+assert block(key(110, "down")) is False and not nabra.state["ask"]  # with its own key, Alt + Dictate just dictates
 assert block(key(110, "up")) is False
-sawt.ASK_SCAN, sawt.alt_down, sawt.state["ask"] = real_ask, real_alt, False
+nabra.ASK_SCAN, nabra.alt_down, nabra.state["ask"] = real_ask, real_alt, False
 assert block(key(88, "down")) is True  # no own key: F12 is an ordinary key again
-sawt._lang.pop("talk", None)
-while not sawt._mech_requests.empty():
-    sawt._mech_requests.get_nowait()
+nabra._lang.pop("talk", None)
+while not nabra._mech_requests.empty():
+    nabra._mech_requests.get_nowait()
 
 keyboard._pressed_events.clear()
 def lang(sc, kind, now_held):
     keyboard._pressed_events.clear(); keyboard._pressed_events.update(dict.fromkeys(now_held))
-    return sawt.language_hotkey(key(sc, kind))
+    return nabra.language_hotkey(key(sc, kind))
 assert not lang(56, "down", [56]) and not lang(42, "down", [56, 42])  # Alt then Shift: armed, not yet
 assert lang(42, "up", [56])                                           # released: switch
 assert not lang(56, "up", [])                                         # only once
@@ -112,16 +112,16 @@ keyboard._pressed_events.clear()
 
 replies = iter([(200, b'{"candidates": [{"finishReason": "OTHER"}]}'),  # no text: must fall back
                 (200, b'{"candidates": [{"content": {"parts": [{"text": " Hi. "}]}}]}')])
-real_post, sawt._post = sawt._post, lambda model, body: next(replies)
-assert sawt.gemini([{"text": "x"}], ("a", "b")) == "Hi."
-sawt._post = real_post
+real_post, nabra._post = nabra._post, lambda model, body: next(replies)
+assert nabra.gemini([{"text": "x"}], ("a", "b")) == "Hi."
+nabra._post = real_post
 
 import os, tempfile
-sawt.WORDS_FILE = os.path.join(tempfile.mkdtemp(), "words.txt")
-assert sawt.with_words("P.") == "P."  # no word list: prompt unchanged
-with open(sawt.WORDS_FILE, "w", encoding="utf-8") as f:
+nabra.WORDS_FILE = os.path.join(tempfile.mkdtemp(), "words.txt")
+assert nabra.with_words("P.") == "P."  # no word list: prompt unchanged
+with open(nabra.WORDS_FILE, "w", encoding="utf-8") as f:
     f.write("# comment\nHajar\n\nجاد\n")
-assert sawt.with_words("P.").startswith("P. Vocabulary hint, for spelling only: Hajar, جاد.")
+assert nabra.with_words("P.").startswith("P. Vocabulary hint, for spelling only: Hajar, جاد.")
 
 import pill
 pill.HUES.update(dictate=(pill.VIOLET, pill.MAGENTA, pill.INDIGO), notes=pill.NOTES_HUES, ask=pill.ASK_HUES)  # default hues: the user's config may differ
@@ -151,16 +151,16 @@ fake.top = 1070; assert pill.floor_y() == 1070
 fake.top = 1078; assert pill.floor_y() == 1080          # hidden
 pill.user32 = real_user32
 sent = []
-real_send, real_write, real_fg = keyboard.send, keyboard.write, sawt.ctypes.windll.user32.GetForegroundWindow
+real_send, real_write, real_fg = keyboard.send, keyboard.write, nabra.ctypes.windll.user32.GetForegroundWindow
 keyboard.send, keyboard.write = sent.append, lambda t: sent.append("write " + t)
 real_release, keyboard.release = keyboard.release, lambda k: sent.append("release " + k)
-sawt.ctypes.windll.user32.GetForegroundWindow = lambda: 7
-sawt._last.update(undo=(5, ". "), window=7, typed=False)
-sawt.erase_last()
+nabra.ctypes.windll.user32.GetForegroundWindow = lambda: 7
+nabra._last.update(undo=(5, ". "), window=7, typed=False)
+nabra.erase_last()
 assert sent == ["release left windows", "release shift"] + ["backspace"] * 5 + ["write . "]
-assert sawt._last["undo"] is None and sawt._mech_requests.get_nowait() == "now"  # Mechvibes muted first
-sent.clear(); sawt.erase_last(); assert sent == []                # nothing left to erase: no keys sent
-keyboard.send, keyboard.write, sawt.ctypes.windll.user32.GetForegroundWindow = real_send, real_write, real_fg
+assert nabra._last["undo"] is None and nabra._mech_requests.get_nowait() == "now"  # Mechvibes muted first
+sent.clear(); nabra.erase_last(); assert sent == []                # nothing left to erase: no keys sent
+keyboard.send, keyboard.write, nabra.ctypes.windll.user32.GetForegroundWindow = real_send, real_write, real_fg
 keyboard.release = real_release
 
 # voice spectrum -> bubble: a low hum lands in the low band, a hiss in the high band
@@ -173,14 +173,14 @@ calm = pill.render(30 * pill.S * 1.1, 16 * pill.S * 1.1, "recording", 2.0, 0.0, 
 wavy = pill.render(30 * pill.S * 1.1, 16 * pill.S * 1.1, "recording", 2.0, 1.2, False, (1, 1, 1))
 assert (calm[..., 3] == wavy[..., 3]).all()
 # a saved note keeps its recording right beside it, same name, embedded so Obsidian can play it
-import datetime, tempfile, sawt
+import datetime, tempfile, nabra
 with tempfile.TemporaryDirectory() as vault:
-    old = sawt.CFG, sawt.NOTES_DIR, sawt.transcribe_note, sawt.summarize
-    sawt.CFG, sawt.NOTES_DIR = dict(sawt.CFG, notes_to="obsidian"), os.path.join(vault, "Voice Notes")
-    sawt.transcribe_note = lambda a: "one two three four five six seven eight nine"
-    sawt.summarize = lambda t: ("Test", "sum")
-    sawt.finish_note(np.zeros(RATE, np.float32), datetime.datetime(2026, 12, 1, 9, 5, 3))
-    sawt.CFG, sawt.NOTES_DIR, sawt.transcribe_note, sawt.summarize = old
+    old = nabra.CFG, nabra.NOTES_DIR, nabra.transcribe_note, nabra.summarize
+    nabra.CFG, nabra.NOTES_DIR = dict(nabra.CFG, notes_to="obsidian"), os.path.join(vault, "Voice Notes")
+    nabra.transcribe_note = lambda a: "one two three four five six seven eight nine"
+    nabra.summarize = lambda t: ("Test", "sum")
+    nabra.finish_note(np.zeros(RATE, np.float32), datetime.datetime(2026, 12, 1, 9, 5, 3))
+    nabra.CFG, nabra.NOTES_DIR, nabra.transcribe_note, nabra.summarize = old
     note = open(os.path.join(vault, "Voice Notes", "2026-12-01 090503 Test.md"), encoding="utf-8").read()
     assert "![[2026-12-01 090503 Test.mp3]]" in note
     assert os.path.exists(os.path.join(vault, "Voice Notes", "2026-12-01 090503 Test.mp3"))
@@ -188,10 +188,10 @@ with tempfile.TemporaryDirectory() as vault:
 # quiet class audio: a far-off voice gets boosted even with a loud desk knock in it; silence stays silent
 far = (0.01 * np.sin(np.arange(RATE * 10) / 5)).astype(np.float32)
 far[RATE] = 0.9  # the knock
-lev = sawt.level(far)
+lev = nabra.level(far)
 assert np.abs(lev[RATE * 2:]).max() > 0.4 and np.abs(lev).max() <= 1.0  # knock is limited, not clipped past full scale
-assert not sawt.level(np.zeros(RATE, np.float32)).any()
-assert sawt.transcribe_note(np.full(RATE, 0.002, np.float32)) == ""  # empty room: nothing sent to Gemini
+assert not nabra.level(np.zeros(RATE, np.float32)).any()
+assert nabra.transcribe_note(np.full(RATE, 0.002, np.float32)) == ""  # empty room: nothing sent to Gemini
 # AI helper (Alt+Copilot): the pill turns bluer, the reply splits into question + answer, markdown becomes card blocks
 tint = lambda f: f[..., 0].astype(int).sum() - f[..., 2].astype(int).sum()  # blue minus red (BGRA)
 asking, purple = (pill.render(30 * pill.S, 16 * pill.S, "recording", 1.0, 0.5, False, ask=a) for a in (True, False))
@@ -199,65 +199,65 @@ assert tint(asking) > tint(purple)
 pink = pill.render(26 * pill.S, 13 * pill.S, "notes", 1.0, 0.5, False)
 dictating = pill.render(26 * pill.S, 13 * pill.S, "recording", 1.0, 0.5, False)
 assert tint(pink) < tint(dictating)  # notetaker glows pinker (more red, less blue) than dictation
-old = sawt.gemini, sawt.is_silent, sawt.live.gather, sawt.answer.prefetch, sawt.answer.prefetch_lookups
-sawt.answer.prefetch = lambda panels: None  # fake panels below are plain strings
+old = nabra.gemini, nabra.is_silent, nabra.live.gather, nabra.answer.prefetch, nabra.answer.prefetch_lookups
+nabra.answer.prefetch = lambda panels: None  # fake panels below are plain strings
 early = []
-sawt.answer.prefetch_lookups = early.extend  # picture and sources start loading before the answer is written
-sawt.is_silent = lambda a: False
+nabra.answer.prefetch_lookups = early.extend  # picture and sources start loading before the answer is written
+nabra.is_silent = lambda a: False
 prompts, asked = [], {}
 def fake_gemini(parts, models, json_mode=False):
     prompts.append(parts[-1]["text"])
     return ('{"q": "Who leads the Premier League?", "topics": ["pl"], "search": "", "place": "", "image": "Arsenal F.C.", '
             '"sources": ["Premier League", "2026-27 Premier League"]}' if json_mode else "Arsenal lead.\nBy 6 points.")
-sawt.gemini = fake_gemini
-sawt.live.gather = lambda topics, search, place: (asked.update(topics=topics) or "1. Arsenal 29 pts",
+nabra.gemini = fake_gemini
+nabra.live.gather = lambda topics, search, place: (asked.update(topics=topics) or "1. Arsenal 29 pts",
                                                   [("Premier League table · ESPN", "https://www.espn.com/x")], ["panel"])
-assert sawt.ask(np.zeros(RATE, np.float32)) == ("Who leads the Premier League?",
+assert nabra.ask(np.zeros(RATE, np.float32)) == ("Who leads the Premier League?",
     "Arsenal lead.\n[image: Arsenal F.C.]\nBy 6 points.\n[source: Premier League]\n[source: 2026-27 Premier League]"
     "\n[link: Premier League table · ESPN | https://www.espn.com/x]", ["panel"])
 assert early == [("img", "Arsenal F.C."), ("src", "Premier League"), ("src", "2026-27 Premier League")]
 assert asked["topics"] == ["pl"] and "1. Arsenal 29 pts" in prompts[-1]  # the answer is written from the live data
-sawt.gemini = lambda parts, models, json_mode=False: '{"q": "", "topics": []}'
-assert sawt.ask(np.zeros(RATE, np.float32)) == ("", "", [])  # nothing asked: no card
+nabra.gemini = lambda parts, models, json_mode=False: '{"q": "", "topics": []}'
+assert nabra.ask(np.zeros(RATE, np.float32)) == ("", "", [])  # nothing asked: no card
 import time as _t
 calls = []
 def slow_first(*a, **k):  # Gemini sitting on the first request: the hedged second one should win
     calls.append(1)
     _t.sleep(3 if len(calls) == 1 else 0)
     return "fast" if len(calls) > 1 else "slow"
-sawt.gemini, sawt.HEDGE_AFTER = slow_first, 0.1
+nabra.gemini, nabra.HEDGE_AFTER = slow_first, 0.1
 start = _t.time()
-assert sawt.hedged([], ()) == "fast" and _t.time() - start < 1
-sawt.HEDGE_AFTER = 2.5
+assert nabra.hedged([], ()) == "fast" and _t.time() - start < 1
+nabra.HEDGE_AFTER = 2.5
 prompts.clear()
-sawt.gemini = lambda parts, models, json_mode=False: prompts.append(json_mode) or '{"q": "PL standings", "topics": ["pl"], "only_table": true}'
-assert sawt.ask(np.zeros(RATE, np.float32)) == ("PL standings", "", ["panel"]) and all(prompts)  # just the table: only the hearing call, never the answer call
+nabra.gemini = lambda parts, models, json_mode=False: prompts.append(json_mode) or '{"q": "PL standings", "topics": ["pl"], "only_table": true}'
+assert nabra.ask(np.zeros(RATE, np.float32)) == ("PL standings", "", ["panel"]) and all(prompts)  # just the table: only the hearing call, never the answer call
 prompts.clear()  # a sung line: the song card straight from live.song, no answer call
-sawt.gemini = lambda parts, models, json_mode=False: prompts.append(json_mode) or '{"q": "What song is this?", "topics": ["song"], "search": "Band Tune"}'
-old_song, sawt.live.song = sawt.live.song, lambda q: f"[song: {q} | Band | https:// | https://music.youtube.com/watch?v=x]"
-assert sawt.ask(np.zeros(RATE, np.float32))[1].startswith("[song: Band Tune") and all(prompts)
-sawt.live.song = old_song
+nabra.gemini = lambda parts, models, json_mode=False: prompts.append(json_mode) or '{"q": "What song is this?", "topics": ["song"], "search": "Band Tune"}'
+old_song, nabra.live.song = nabra.live.song, lambda q: f"[song: {q} | Band | https:// | https://music.youtube.com/watch?v=x]"
+assert nabra.ask(np.zeros(RATE, np.float32))[1].startswith("[song: Band Tune") and all(prompts)
+nabra.live.song = old_song
 prompts.clear()  # a recited ayah: the Quran card straight from live.quran, no answer call
-sawt.gemini = lambda parts, models, json_mode=False: prompts.append(json_mode) or '{"q": "Which surah is this from?", "topics": ["quran"], "search": "2:255"}'
-old_quran, sawt.live.quran = sawt.live.quran, lambda ref, heard="": f"quran {ref}"
-assert sawt.ask(np.zeros(RATE, np.float32))[1] == "quran 2:255" and all(prompts)
-sawt.gemini = lambda parts, models, json_mode=False: '{"q": "Surah Yusuf", "topics": ["quran"], "search": "12"}'
-assert sawt.ask(np.zeros(RATE, np.float32))[1] == "quran 12"  # "play Surah Yusuf": the whole surah, playable
-sawt.live.quran = old_quran
+nabra.gemini = lambda parts, models, json_mode=False: prompts.append(json_mode) or '{"q": "Which surah is this from?", "topics": ["quran"], "search": "2:255"}'
+old_quran, nabra.live.quran = nabra.live.quran, lambda ref, heard="": f"quran {ref}"
+assert nabra.ask(np.zeros(RATE, np.float32))[1] == "quran 2:255" and all(prompts)
+nabra.gemini = lambda parts, models, json_mode=False: '{"q": "Surah Yusuf", "topics": ["quran"], "search": "12"}'
+assert nabra.ask(np.zeros(RATE, np.float32))[1] == "quran 12"  # "play Surah Yusuf": the whole surah, playable
+nabra.live.quran = old_quran
 prompts.clear()  # "Barcelona next game": just the match card, no answer call
-sawt.gemini = lambda parts, models, json_mode=False: prompts.append(json_mode) or '{"q": "Barcelona next game", "topics": ["nextgame"], "search": "Barcelona"}'
-old_next, sawt.live.next_game = sawt.live.next_game, lambda team: f"match {team}"
-assert sawt.ask(np.zeros(RATE, np.float32))[1] == "match Barcelona" and all(prompts)
-sawt.gemini = lambda parts, models, json_mode=False: r'{"q": "Bar\u00e next game", "topics": ["nextgame"], "search": "Barcelona"}'
-assert sawt.ask(np.zeros(RATE, np.float32))[1] == "match Barcelona"  # a broken \u escape from the model no longer kills it
-sawt.live.next_game = old_next
-sawt.gemini = lambda parts, models, json_mode=False: '{"q": "Al Jazeera live", "topics": ["aljazeera"]}'
-old_aj, sawt.live.aljazeera = sawt.live.aljazeera, lambda: "aj card"
-assert sawt.ask(np.zeros(RATE, np.float32))[1] == "aj card"  # "Al Jazeera": the live audio card
-sawt.live.aljazeera = old_aj
+nabra.gemini = lambda parts, models, json_mode=False: prompts.append(json_mode) or '{"q": "Barcelona next game", "topics": ["nextgame"], "search": "Barcelona"}'
+old_next, nabra.live.next_game = nabra.live.next_game, lambda team: f"match {team}"
+assert nabra.ask(np.zeros(RATE, np.float32))[1] == "match Barcelona" and all(prompts)
+nabra.gemini = lambda parts, models, json_mode=False: r'{"q": "Bar\u00e next game", "topics": ["nextgame"], "search": "Barcelona"}'
+assert nabra.ask(np.zeros(RATE, np.float32))[1] == "match Barcelona"  # a broken \u escape from the model no longer kills it
+nabra.live.next_game = old_next
+nabra.gemini = lambda parts, models, json_mode=False: '{"q": "Al Jazeera live", "topics": ["aljazeera"]}'
+old_aj, nabra.live.aljazeera = nabra.live.aljazeera, lambda: "aj card"
+assert nabra.ask(np.zeros(RATE, np.float32))[1] == "aj card"  # "Al Jazeera": the live audio card
+nabra.live.aljazeera = old_aj
 import datetime as _dt  # kick-off shown in Qatar time: 20:30 UTC is 11:30 PM in Doha
-assert _dt.datetime(2026, 12, 2, 20, 30, tzinfo=_dt.timezone.utc).astimezone(sawt.live.QATAR).strftime("%H:%M") == "23:30"
-sawt.gemini, sawt.is_silent, sawt.live.gather, sawt.answer.prefetch, sawt.answer.prefetch_lookups = old
+assert _dt.datetime(2026, 12, 2, 20, 30, tzinfo=_dt.timezone.utc).astimezone(nabra.live.QATAR).strftime("%H:%M") == "23:30"
+nabra.gemini, nabra.is_silent, nabra.live.gather, nabra.answer.prefetch, nabra.answer.prefetch_lookups = old
 import answer
 assert answer.blocks("## Facts\n\n- **Tall** tower\n[image: Eiffel Tower]\nIt is `big`.") == [
     ("h", "Facts"), ("li", "•  Tall tower"), ("img", "Eiffel Tower"), ("p", "It is big.")]
@@ -268,11 +268,11 @@ assert answer.blocks("[match: Barcelona | https://a/b.png | Celta | https:// | L
     ("match", ("Barcelona", "https://a/b.png", "Celta", "https://", "LALIGA", "Today", "11:30 PM Qatar time"))]
 assert answer.blocks("[ayahmark: 255]") == [("ayahmark", 255)]
 # a recited ayah is placed by its words, not by the model's guess (here a wrong guess of 12:1 for Yusuf 12:4)
-_old_text, a, b = list(sawt.live._quran), sawt.live._plain("الر تلك آيات الكتاب المبين"), sawt.live._plain("إذ قال يوسف لأبيه يا أبت إني رأيت")
-sawt.live._quran[:] = [(12, 1, set(a), set(zip(a, a[1:]))), (12, 4, set(b), set(zip(b, b[1:])))]
-assert sawt.live.find_ayah("إِذْ قَالَ يُوسُفُ لِأَبِيهِ", (12, 1)) == (12, 4)
-assert sawt.live.find_ayah("hello there") is None
-sawt.live._quran[:] = _old_text
+_old_text, a, b = list(nabra.live._quran), nabra.live._plain("الر تلك آيات الكتاب المبين"), nabra.live._plain("إذ قال يوسف لأبيه يا أبت إني رأيت")
+nabra.live._quran[:] = [(12, 1, set(a), set(zip(a, a[1:]))), (12, 4, set(b), set(zip(b, b[1:])))]
+assert nabra.live.find_ayah("إِذْ قَالَ يُوسُفُ لِأَبِيهِ", (12, 1)) == (12, 4)
+assert nabra.live.find_ayah("hello there") is None
+nabra.live._quran[:] = _old_text
 assert answer.blocks("[arabic:بِسْمِ اللَّهِ]\nIn the name of Allah") == [("arabic", "بِسْمِ اللَّهِ"), ("p", "In the name of Allah")]
 # fact-check sources: model-named, resolved to the real Wikipedia article, else a Google search; never a made-up URL
 assert answer.blocks("## PL\n| # | Team | Pts |\n|---|:--|--:|\n| 1 | **Arsenal** | 29 |\n[link: ESPN | https://espn.com/t]") == [
@@ -294,9 +294,9 @@ answer._wiki, answer._jobs = old
 import types, keyboard
 def press(sc, kind):
     (keyboard._pressed_events.__setitem__(sc, 1) if kind == "down" else keyboard._pressed_events.pop(sc, None))
-    return sawt.language_hotkey(types.SimpleNamespace(scan_code=sc, event_type=kind))
+    return nabra.language_hotkey(types.SimpleNamespace(scan_code=sc, event_type=kind))
 keyboard._pressed_events.clear()
-press(56, "down"); press(42, "down"); sawt._lang["talk"] = True  # Alt held, Copilot sends Shift, ask mode starts
+press(56, "down"); press(42, "down"); nabra._lang["talk"] = True  # Alt held, Copilot sends Shift, ask mode starts
 assert not press(42, "up") and not press(56, "up")
 press(56, "down"); press(42, "down")  # a real Alt+Shift afterwards still switches
 assert press(42, "up")
@@ -312,14 +312,14 @@ with tempfile.TemporaryDirectory() as d:
     config.PATH = old_path
     assert c["modes"] == {"dictate": True, "notes": False, "ask": True} and c["sound"] == "off" and c["colors"]["ask"]
 config.play("off", "error")  # silent, returns at once
-import settings  # Save restarts Sawt, but never while the notetaker records or writes a note
+import settings  # Save restarts Nabra, but never while the notetaker records or writes a note
 with tempfile.TemporaryDirectory() as d:
     old_here, settings.HERE = settings.HERE, d
     for lines, busy in (([], False), (["notetaker ON (mic + system audio)"], True),
                         (["notetaker ON", "notetaker OFF, transcribing..."], True),
                         (["notetaker ON", "notetaker OFF, transcribing...", "note saved: x.md", "copilot key down"], False)):
-        with open(os.path.join(d, "sawt.log"), "w", encoding="utf-8") as f:
+        with open(os.path.join(d, "nabra.log"), "w", encoding="utf-8") as f:
             f.write("".join(l + chr(10) for l in lines))
-        assert settings.sawt_busy() is busy, lines
+        assert settings.nabra_busy() is busy, lines
     settings.HERE = old_here
 print("settings ok")

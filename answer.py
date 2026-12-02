@@ -20,7 +20,7 @@ FONT, SEMI, SERIF = "Segoe UI Variable Text", "Segoe UI Variable Text Semibold",
 IMAGE_LINE = re.compile(r"^\[image:\s*(.+?)\]$", re.IGNORECASE)
 SOURCE_LINE = re.compile(r"^\[source:\s*(.+?)\]$", re.IGNORECASE)  # resolved to a real page by source()
 SONG_LINE = re.compile(r"^\[song:\s*(.+?)\s*\|\s*(.*?)\s*\|\s*(https://\S*)\s*\|\s*(https://\S+)\]$")  # live.song
-LINK_LINE = re.compile(r"^\[link:\s*(.+?)\s*\|\s*(https://\S+)\]$")  # pages the live data came from (sawt.ask)
+LINK_LINE = re.compile(r"^\[link:\s*(.+?)\s*\|\s*(https://\S+)\]$")  # pages the live data came from (nabra.ask)
 _jobs = queue.Queue()
 SCORES_REFRESH_MS = 30_000  # live scores on an open card update this often
 
@@ -41,7 +41,7 @@ def blocks(text):
         if line.startswith("[match:") and line.endswith("]") and line.count("|") == 6:  # live.next_game
             out.append(("match", tuple(x.strip() for x in line[7:-1].split("|"))))
             continue
-        if line.startswith("[livescores:") and line.endswith("]"):  # sawt.ask: today's scores, fetched for the card
+        if line.startswith("[livescores:") and line.endswith("]"):  # nabra.ask: today's scores, fetched for the card
             out.append(("livescores", line[12:-1].strip()))
             continue
         if line.startswith("[arabic:") and line.endswith("]"):  # an ayah (live.quran), drawn right-to-left
@@ -134,7 +134,7 @@ def prefetch(panels):
             _prefetch.submit(logo, u)
 
 
-_lookups, _lookups_lock = {}, threading.Lock()  # ("img" | "src", query) -> future: started early by sawt.ask
+_lookups, _lookups_lock = {}, threading.Lock()  # ("img" | "src", query) -> future: started early by nabra.ask
 
 
 def lookup(kind, query):

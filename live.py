@@ -14,7 +14,7 @@ WMO = ("0 clear, 1-3 partly cloudy to overcast, 45/48 fog, 51-57 drizzle, 61-67 
 
 def _get(url):
     # descriptive agent: Wikipedia throttles anonymous-looking clients with 429
-    agent = "Sawt/1.0 (personal desktop voice assistant; low volume)"
+    agent = "Nabra/1.0 (personal desktop voice assistant; low volume)"
     # no-cache: ask CDNs for the current table, not a copy from before the last game
     return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": agent, "Cache-Control": "no-cache"}),
                                   timeout=6).read()
