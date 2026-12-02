@@ -1,0 +1,6 @@
+keyboard==0.13.5
+pyperclip
+SoundCard==0.4.6
+numpy
+pycaw
+pillow

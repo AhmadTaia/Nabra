@@ -1,0 +1,13 @@
+# your settings: API key, Notion token, notes folder, name fixes
+config.json
+config.json.tmp
+.env
+# your personal dictionary
+words.txt
+# logs and local tooling
+sawt.log
+*.log
+.venv/
+__pycache__/
+*.pyc
+graphify-out/
