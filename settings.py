@@ -33,6 +33,7 @@ def box(x0, y0, x1, y1):
 
 W, H, L, R = px(480), px(640), 28, 452  # L/R: content edges, in 96-dpi px like every layout number below
 TEXT, MUTED, FAINT, LINK, ERR, OK = "#ffffff", "#d3d0de", "#a9a5b8", "#b7d6ff", "#ffb4b4", "#a8f0c0"
+SILVER = "#dcdde3"  # the quiet italic "Restarting Sawt…" after Save
 BLUE, VIOLET, FOCUS = (104, 196, 240), (138, 126, 246), (150, 196, 255)  # from the logo
 MODIFIERS = {29, 42, 54, 56, 64, 91, 92}  # Ctrl, Shift, Alt, Win, and the Copilot key's extra 64: never a shortcut
 ESC, BACKSPACE = 1, 14  # Esc cancels a key pick; Backspace is Sawt's "erase last dictation" key
@@ -988,8 +989,8 @@ class Settings:
         self.c.itemconfigure(self.key_text[which], text=self.cfg[which + "_name"])
         self.show()
 
-    def say(self, text, color=MUTED):
-        self.c.itemconfigure(self.status, text=text, fill=color)
+    def say(self, text, color=MUTED, italic=False):
+        self.c.itemconfigure(self.status, text=text, fill=color, font=(self.font, 10, "italic") if italic else (self.font, 10))
 
     def save(self):
         cfg = self.cfg
@@ -1011,20 +1012,28 @@ class Settings:
             pass
         if not sawt_running():
             start_sawt()
-            self.say("Saved. Sawt is starting.", OK)
-            return self.top.after(1500, self.close)
+            self.say("Starting Sawt…", SILVER, italic=True)
+            return self.top.after(1200, self.close)
         if sawt_busy():
-            return self.say("Saved. Sawt is recording a note: stop it, then press Save again to restart Sawt.", OK)
-        self.say("Saved. Restarting Sawt…", OK)
+            return self.say("Saved. Sawt is recording a note: stop it, then press Save again to restart Sawt.")
+        self.say("Restarting Sawt…", SILVER, italic=True)
+        done = []
 
         def run():
             try:
                 restart_sawt()
-                self.top.after(0, lambda: (self.say("Saved. Sawt restarted with your new settings.", OK),
-                                           self.top.after(1300, self.close)))
+                done.append(None)
             except Exception as e:  # settings are saved either way
-                self.top.after(0, self.say, f"Saved, but Sawt didn't restart ({e}). Start it from the Start menu.", ERR)
+                done.append(e)
+
+        def wait():  # only the Tk thread may touch the window: poll for the restart's result
+            if not done:
+                return self.top.after(100, wait)
+            if done[0] is None:
+                return self.top.after(500, self.close)
+            self.say(f"Saved, but Sawt didn't restart ({done[0]}). Start it from the Start menu.", ERR)
         threading.Thread(target=run, daemon=True).start()
+        wait()
 
 
 if __name__ == "__main__":
