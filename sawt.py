@@ -15,6 +15,7 @@ RATE = 16000
 # the Copilot key sends Win+Shift+F23 (F23 held while held); Fn+Copilot on this MSI sends the Menu key
 CFG = config.load()  # config.json, written by settings.py
 TALK_SCAN, NOTES_SCAN = CFG["dictate_key"], CFG["notes_key"]
+ASK_SCAN = CFG.get("ask_key") or 0  # the AI helper's own key; 0: Alt + the dictate key
 MODES = CFG["modes"]  # dictate / notes / ask: a mode that is off leaves its key alone
 set_colors(CFG["colors"], config.DEFAULTS["colors"])
 ERASE_SCAN = 14  # Backspace: tapped while the Copilot key is held, erases the last dictation
@@ -539,7 +540,7 @@ def on_any_key(event):
     if language_hotkey(event):
         threading.Thread(target=switch_language, daemon=True).start()
     if (event.event_type == "down" and time.time() > _last.get("ignore_until", 0) and not held()
-            and event.scan_code not in COPILOT_EXTRAS | {TALK_SCAN, NOTES_SCAN}):
+            and event.scan_code not in COPILOT_EXTRAS | {TALK_SCAN, NOTES_SCAN, ASK_SCAN}):
         _last["typed"] = True
 
 
@@ -554,7 +555,7 @@ _shortcut_down = set()  # Sawt keys currently held (swallowed, apps never see th
 
 
 def held():
-    return TALK_SCAN in _shortcut_down
+    return TALK_SCAN in _shortcut_down or bool(ASK_SCAN) and ASK_SCAN in _shortcut_down
 
 
 def mask_start():  # sent off-hook
@@ -572,18 +573,20 @@ def shortcut_blocker(on_notes):
                 _last["erase"] = True  # erase now; releasing the Copilot key then transcribes nothing
                 threading.Thread(target=erase_last, daemon=True).start()
             return False
-        if sc not in (TALK_SCAN, NOTES_SCAN) or sc == NOTES_SCAN and not MODES["notes"]:
+        if sc not in (TALK_SCAN, NOTES_SCAN) and not (ASK_SCAN and sc == ASK_SCAN) or sc == NOTES_SCAN and not MODES["notes"]:
             return True
+        talk = sc == TALK_SCAN or bool(ASK_SCAN) and sc == ASK_SCAN  # a hold-to-talk key: dictation or the AI helper
         if event.event_type == "down":
             if sc not in _shortcut_down:  # first press, not key repeat
                 # Alt (either side) held: AI helper, not dictation. Windows' own key state as well as the
                 # library's: the library's alone missed Alt on some presses and dictated instead
-                alt = sc == TALK_SCAN and (alt_down() or 56 in keyboard._pressed_events)
-                if sc == TALK_SCAN and not MODES["ask" if alt else "dictate"]:
+                alt = (sc == ASK_SCAN if ASK_SCAN else  # its own key, or Alt + the dictate key
+                       sc == TALK_SCAN and (alt_down() or 56 in keyboard._pressed_events))
+                if talk and not MODES["ask" if alt else "dictate"]:
                     return True  # that mode is off: a plain key press for other apps
                 ask = alt
                 _shortcut_down.add(sc)
-                if sc == TALK_SCAN:
+                if talk:
                     _last["erase"] = False
                     state["ask"] = ask
                     _lang["talk"] = state["ask"]
@@ -640,7 +643,7 @@ def listen(rec):
     state["mode"] = "recording"
     chunks, held_samples = list(pre), 0
     while held():
-        if not state["ask"] and MODES["ask"] and alt_down():  # Alt pressed a moment after the key still counts
+        if not state["ask"] and MODES["ask"] and not ASK_SCAN and alt_down():  # Alt pressed a moment after the key still counts
             state["ask"] = _lang["talk"] = True
             print("alt pressed during hold: ask mode")
         chunk = read()

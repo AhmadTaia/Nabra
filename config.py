@@ -9,7 +9,8 @@ PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
 DEFAULTS = {
     "api_key": "",                 # empty: the GEMINI_API_KEY / GOOGLE_API_KEY environment variable is used
     "dictate_key": 110, "dictate_name": "Copilot",          # scan codes: physical keys, any keyboard layout
-    "notes_key": 93, "notes_name": "Fn+Copilot (Menu)",     # AI helper = Alt + the dictate key
+    "notes_key": 93, "notes_name": "Fn+Copilot (Menu)",
+    "ask_key": 0, "ask_name": "",                            # AI helper: its own key, or 0 = Alt + the dictate key
     "notes_to": "folder",          # "obsidian", "folder" or "notion"
     "notes_folder": os.path.join(os.path.expanduser("~"), "Documents", "Sawt Notes"),
     "notion_token": "", "notion_page": "",

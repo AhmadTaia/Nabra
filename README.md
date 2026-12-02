@@ -6,7 +6,7 @@
 
 - **Dictate**: hold a key, speak, let go. Your words are typed wherever the cursor is. Tap Backspace while holding the key to erase the last dictation.
 - **Notetaker**: press a key to start recording your mic and your computer's sound (meetings, lectures). Press it again to stop. Sawt writes a transcript, a title and a summary to a Markdown note, with the recording saved beside it.
-- **AI helper**: hold Alt plus the dictate key and ask a question out loud. The answer opens in a frosted-glass card, with live data for news, weather, football tables, F1 standings, prayer times, songs and Quran ayahs.
+- **AI helper**: hold Alt plus the dictate key (or a key of its own) and ask a question out loud. The answer opens in a frosted-glass card, with live data for news, weather, football tables, F1 standings, prayer times, songs and Quran ayahs.
 
 A small bubble at the bottom of the screen shows when Sawt is listening.
 
@@ -48,7 +48,7 @@ The free tier has a daily limit that is plenty for dictation. If Sawt starts bee
 |---|---|---|
 | Shortcuts | Dictate | Click the key button, then press the key you want to hold to dictate. The default is the Copilot key. |
 | Shortcuts | Notetaker | The key that starts and stops a note. The default is the Menu key (Fn+Copilot on some laptops). |
-| Shortcuts | AI helper | Alt + your dictate key. |
+| Shortcuts | AI helper | Alt + your dictate key by default. Click the button and press any key to give it its own key; press your dictate key there to go back to Alt + Dictate. |
 | Shortcuts | On/off switches | Turn off any mode you don't use. Its key then goes back to your other apps. At least one mode stays on. |
 | Look & sound | Bubble colour | Pick a mode in the glass picker, then drag on the colour wheel and the brightness slider. A live preview shows the bubble in that colour; **Reset** brings back the default. |
 | Look & sound | Sounds | **Classic**, **Soft**, **Chime** or **Off**. Sawt beeps when the notetaker starts or stops and when something goes wrong. Click a set to hear it. |
@@ -62,7 +62,7 @@ The free tier has a daily limit that is plenty for dictation. If Sawt starts bee
 2. Open the Notion page you want notes under, choose ••• → Connections, and add your integration.
 3. Paste the token and the page's link into Sawt's settings.
 
-Settings are saved in `config.json` next to the code. Git ignores that file, so your key and paths stay on your PC. Close Sawt before you change shortcut keys, and restart it after saving.
+Settings are saved in `config.json` next to the code. Git ignores that file, so your key and paths stay on your PC. Pressing **Save** restarts Sawt so new keys and settings take effect (unless the notetaker is recording).
 
 **Pick keys you don't use for anything else.** Sawt swallows the dictate and notetaker keys, so other apps never see them. Good choices are the Copilot key, F13 to F24, Pause, Scroll Lock or Insert.
 

@@ -85,6 +85,18 @@ sawt.alt_down = real_alt
 sawt._lang.pop("talk", None)  # that AI-helper press would swallow the next language switch
 while not sawt._mech_requests.empty():
     sawt._mech_requests.get_nowait()
+real_ask, sawt.ASK_SCAN = sawt.ASK_SCAN, 88  # the AI helper on its own key (F12)
+sawt.alt_down = lambda: False
+assert block(key(88, "down")) is False and sawt.held() and sawt.state["ask"]  # its own key asks, no Alt needed
+assert block(key(88, "up")) is False and not sawt.held()
+sawt.alt_down = lambda: True
+assert block(key(110, "down")) is False and not sawt.state["ask"]  # with its own key, Alt + Dictate just dictates
+assert block(key(110, "up")) is False
+sawt.ASK_SCAN, sawt.alt_down, sawt.state["ask"] = real_ask, real_alt, False
+assert block(key(88, "down")) is True  # no own key: F12 is an ordinary key again
+sawt._lang.pop("talk", None)
+while not sawt._mech_requests.empty():
+    sawt._mech_requests.get_nowait()
 
 keyboard._pressed_events.clear()
 def lang(sc, kind, now_held):

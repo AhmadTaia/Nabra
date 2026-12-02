@@ -43,7 +43,7 @@ KEY_PAGE = "https://aistudio.google.com/apikey"
 TABS = (("start", "Get started"), ("keys", "Shortcuts"), ("look", "Look & sound"), ("notes", "Notes"))
 MODES = (("dictate", "Dictate", "Hold the key, talk, let go. Your words are typed where the cursor is."),
          ("notes", "Notetaker", "Press once to record your mic and PC sound, again to save it as a note."),
-         ("ask", "AI helper", "Hold Alt and the dictate key, ask a question out loud, get an answer card."))
+         ("ask", "AI helper", "Hold its key, ask a question out loud, get an answer card."))
 WHEEL_C, WHEEL_R = (L + 92, 302), 86      # colour wheel centre and radius
 SLIDER = (240, 310, R, 310)                # brightness slider: x0, y, x1, y
 PREVIEW_C = (346, 240)                     # live bubble preview centre
@@ -430,14 +430,11 @@ class Settings:
             self.text(t, L + 16, y + 13, title, font=(self.semi, 12))
             self.text(t, L + 16, y + 40, desc, font=(self.font, 9), fill=FAINT, width=px(250))
             self.hit(t, (R - 72, y + 6, R - 12, y + 42), lambda m=mode: self.toggle(m))
-            if mode == "ask":
-                self.helper = self.text(t, R - 16, y + 58, "", font=(self.med, 10), fill=MUTED, anchor="e")
-            else:
-                self.key_text[mode] = self.text(t, R - 83, y + 58, self.cfg[mode + "_name"], font=(self.med, 10),
-                                                anchor="center")
-                self.hit(t, (R - 150, y + 45, R - 16, y + 71), lambda m=mode: self.pick_key(m))
+            self.key_text[mode] = self.text(t, R - 83, y + 58, self.key_label(mode), font=(self.med, 10),
+                                            anchor="center")
+            self.hit(t, (R - 150, y + 45, R - 16, y + 71), lambda m=mode: self.pick_key(m))
         self.text(t, L, 392, "Pick keys you don't use for anything else: Sawt hides them from other apps. "
-                             "Close Sawt before you change a key.", font=(self.font, 9), fill=FAINT, width=px(R - L))
+                             "Save restarts Sawt with the new keys.", font=(self.font, 9), fill=FAINT, width=px(R - L))
         self.text(t, L, 436, "To erase the last dictation, tap Backspace while you hold the dictate key. "
                              "A mode that is switched off leaves its key to your other apps.",
                   font=(self.font, 9), fill=FAINT, width=px(R - L))
@@ -606,8 +603,7 @@ class Settings:
                 panel((L, y, R, y + 80), 12, 30, 16)  # card
                 art = toggle_art(self.toggle_pos(mode), self.state((R - 72, y + 6, R - 12, y + 42)))
                 layer.alpha_composite(art, (px(R - 66) - TOGGLE_PAD, px(y + 10) - TOGGLE_PAD))
-                if mode != "ask":
-                    button((R - 150, y + 45, R - 16, y + 71), self.listening == mode)
+                button((R - 150, y + 45, R - 16, y + 71), self.listening == mode)
         elif self.tab == "look":
             self.picker(layer, "color", COLOR_TRACK, COLOR_SEGS, [m for m, *_ in MODES].index(self.color_mode))
             self.picker(layer, "sound", SOUND_TRACK, SOUND_SEGS, [n for n, _ in SOUNDS].index(self.cfg["sound"]))
@@ -835,7 +831,9 @@ class Settings:
         notion, value = self.cfg["notes_to"] == "notion", self.cfg["notes_to"]
         self.c.itemconfigure(self.folder_label, text="Audio and backup folder" if notion else
                              "Notes folder (inside your vault)" if value == "obsidian" else "Notes folder")
-        self.c.itemconfigure(self.helper, text="Alt + " + self.cfg["dictate_name"])
+        if not self.listening:
+            for mode, item in self.key_text.items():
+                self.c.itemconfigure(item, text=self.key_label(mode))
         self.c.itemconfigure(self.hex_text, text=self.cfg["colors"][self.color_mode].upper())
         chosen = {("color", self.color_mode), ("sound", self.cfg["sound"])}
         for key, items in self.picker_text.items():
@@ -962,31 +960,46 @@ class Settings:
             self.folder.delete(0, "end")
             self.folder.insert(0, os.path.normpath(path))
 
+    def key_label(self, mode):
+        """What a mode's key button says: its key, or for the AI helper without its own key, Alt + the dictate key."""
+        if mode == "ask" and not self.cfg.get("ask_key"):
+            return "Alt + " + self.cfg["dictate_name"]
+        return self.cfg[mode + "_name"]
+
     def pick_key(self, which):
         self.listening = which
         self.c.itemconfigure(self.key_text[which], text="Press a key…")
-        self.say("Press the key you want, or Esc to cancel.")
+        self.say("Press a key, your Dictate key for Alt + Dictate, or Esc to cancel." if which == "ask" else
+                 "Press the key you want, or Esc to cancel.")
         self.draw()
+        got = []
 
-        def wait():  # keyboard's own hook: Tk can't see scan codes, and Sawt's hook uses them
+        def read():  # keyboard's own hook: Tk can't see scan codes, and Sawt's hook uses them
             while True:
                 ev = keyboard.read_event()
                 if ev.event_type == "down" and ev.scan_code not in MODIFIERS:
-                    return self.top.after(0, self.got_key, which, ev.scan_code, ev.name)
-        threading.Thread(target=wait, daemon=True).start()
+                    return got.append((ev.scan_code, ev.name))
+
+        def wait():  # only the Tk thread may touch the window
+            self.got_key(which, *got[0]) if got else self.top.after(50, wait)
+        threading.Thread(target=read, daemon=True).start()
+        wait()
 
     def got_key(self, which, scan, name):
         self.listening = None
-        other = "notes" if which == "dictate" else "dictate"
         self.say("")
-        if scan == self.cfg[other + "_key"]:
-            self.say("That key is already the other shortcut.", ERR)
+        taken = {m: self.cfg.get(m + "_key") for m in ("dictate", "notes", "ask") if m != which}
+        if scan == ESC:
+            pass
+        elif which == "ask" and scan == self.cfg["dictate_key"]:  # back to the default: Alt + the dictate key
+            self.cfg["ask_key"], self.cfg["ask_name"] = 0, ""
+        elif scan in taken.values():
+            self.say("That key is already another shortcut.", ERR)
         elif scan == BACKSPACE:
             self.say("Backspace is taken: while dictating it erases the last dictation.", ERR)
-        elif scan != ESC:
+        else:
             self.cfg[which + "_key"] = scan
             self.cfg[which + "_name"] = KEY_NAMES.get(scan) or (name or f"key {scan}").title()
-        self.c.itemconfigure(self.key_text[which], text=self.cfg[which + "_name"])
         self.show()
 
     def say(self, text, color=MUTED, italic=False):
