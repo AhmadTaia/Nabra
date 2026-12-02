@@ -4,8 +4,6 @@
 
 <p align="center">Voice dictation for Windows, powered by Google Gemini. <i>Sawt</i> (صوت) means "voice" in Arabic.</p>
 
-![Sawt's status bubble](bubble_preview.png)
-
 - **Dictate**: hold a key, speak, let go. Your words are typed wherever the cursor is. Tap Backspace while holding the key to erase the last dictation.
 - **Notetaker**: press a key to start recording your mic and your computer's sound (meetings, lectures). Press it again to stop. Sawt writes a transcript, a title and a summary to a Markdown note, with the recording saved beside it.
 - **AI helper**: hold Alt plus the dictate key and ask a question out loud. The answer opens in a frosted-glass card, with live data for news, weather, football tables, F1 standings, prayer times, songs and Quran ayahs.
@@ -87,3 +85,7 @@ Your audio is sent to Google's Gemini API to be transcribed and answered. If you
 ## Credits
 
 The settings window uses [Geist and Geist Serif](https://github.com/vercel/geist-font) by Vercel, bundled in `fonts/` under the SIL Open Font License (`fonts/OFL-Geist.txt`). Sawt loads it for itself only; nothing is installed on your PC. `logo.ico` is there if you want the logo on a desktop shortcut to **Start Sawt.bat** (Properties → Change Icon).
+
+## License
+
+Sawt is released under the [MIT License](LICENSE). The bundled Geist fonts keep their own SIL Open Font License.
