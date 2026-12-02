@@ -15,7 +15,7 @@ import keyboard
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageGrab, ImageTk
 
-import config, pill
+import config, effects, pill
 from pill import S  # makes the process DPI-aware: sizes below are in real pixels
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -91,15 +91,13 @@ def card_edges():
     it shows the untouched screenshot, so the rounded corners blend into the desktop (a window region is jagged)."""
     k = 4
     big, r = (W * k, H * k), px(RADIUS) * k
-    shape = Image.new("L", big)
-    ImageDraw.Draw(shape).rounded_rectangle((0, 0, big[0] - 1, big[1] - 1), r, fill=255)
     line = Image.new("L", big)
     ImageDraw.Draw(line).rounded_rectangle((k, k, big[0] - 1 - k, big[1] - 1 - k), r - k, outline=255,
                                            width=max(k, int(1.3 * S * k)))
     fade = Image.linear_gradient("L").resize((W, H)).point(lambda v: 150 - v * 100 // 255)  # lit from above
     rim = Image.new("RGBA", (W, H), (255, 255, 255, 0))
     rim.putalpha(ImageChops.multiply(line.resize((W, H), Image.LANCZOS), fade))
-    return shape.resize((W, H), Image.LANCZOS), rim
+    return effects.rounded_mask(W, H, px(RADIUS)), rim
 
 
 def hsv_of(color):
@@ -689,73 +687,12 @@ class Settings:
     def close(self):
         """Exit: light sweeps across the glass, then the pane gathers into the middle, rounding and frosting into the
         orb logo, which turns as it forms, then softly shrinks and fades away."""
-        if getattr(self, "closing", None):
+        if getattr(self, "closing", False):
             return
-        top = self.top
+        self.closing = True
         self.slides, self.glides, self.tab_change = {}, {}, None
-        top.update_idletasks()
-        try:  # the pane as it looks now, text and fields included
-            card = ImageGrab.grab((top.winfo_rootx(), top.winfo_rooty(), top.winfo_rootx() + W, top.winfo_rooty() + H))
-        except OSError:
-            return top.destroy()
-        for item in self.c.find_all():
-            if item != self.bg:
-                self.c.itemconfigure(item, state="hidden")
-        band = Image.linear_gradient("L").resize((W, W)).rotate(-25, expand=True)  # a soft diagonal ramp
-        band = band.point(lambda v: max(0, 255 - abs(v - 128) * 6))  # -> a narrow bright ridge
-        card = card.convert("RGB")
-        small = card.resize((W // 3, H // 3), Image.BILINEAR)  # blurred at a third of the size: much cheaper per frame
-        logo = self.logo_img.resize((px(72) * 2, px(72) * 2), Image.LANCZOS)
-        self.closing = (time.perf_counter(), card, small, band, logo)
-        self.close_frame()
-
-    def close_frame(self):
-        t0, card, small, band, logo = self.closing
-        t = min((time.perf_counter() - t0) / CLOSE_SECONDS, 1.0)
-        if t >= 1.0:
-            return self.top.destroy()
-        frame = self.raw.copy()
-        orb, mid = px(72), (W // 2, H // 2)  # the orb the pane becomes, in the middle of where the window was
-
-        def orb_img(d, turn, alpha):
-            img = logo.rotate(turn, Image.BICUBIC).resize((d, d), Image.LANCZOS)
-            return img.convert("RGB"), img.getchannel("A").point(lambda v: int(v * alpha))
-
-        if t < 0.74:
-            sweep = min(t / 0.3, 1.0)  # light crosses the glass first
-            img = card
-            if sweep < 1:
-                shine = Image.new("L", (W, H))
-                shine.paste(band, (int(-band.width + (W + band.width) * (1 - (1 - sweep) ** 2)), (H - band.height) // 2))
-                img = Image.composite(Image.new("RGB", (W, H), (255, 255, 255)), card,
-                                      ImageChops.multiply(shine, self.mask).point(lambda v: v * 80 // 255))
-            e = min(max((t - 0.14) / 0.6, 0.0), 1.0)
-            e = e * e * e * (e * (6 * e - 15) + 10)  # smootherstep: no jolt at either end
-            w, h = int(W + (orb - W) * e), int(H + (orb - H) * e)
-            r = px(RADIUS) + (min(w, h) / 2 - px(RADIUS)) * min(1.0, e * 1.3)  # corners round into a circle
-            shape = Image.new("L", (w * 2, h * 2))
-            ImageDraw.Draw(shape).rounded_rectangle((0, 0, w * 2 - 1, h * 2 - 1), int(r * 2), fill=255)
-            shape = shape.resize((w, h), Image.BILINEAR)
-            body = img.resize((w, h), Image.BILINEAR)
-            if e > 0.01:  # frosting over as it gathers: blur the small copy, blend it in
-                frost = (small if sweep >= 1 else img.resize(small.size, Image.BILINEAR)).filter(
-                    ImageFilter.GaussianBlur(1 + 7 * e)).resize((w, h), Image.BILINEAR)
-                body = Image.blend(body, frost, min(1.0, e * 1.5))
-            if e > 0.5:  # the last stretch: the frosted pane becomes the orb, which turns into place
-                k = (e - 0.5) / 0.5
-                n = max(w, h)
-                o, a = orb_img(n, 120 * (1 - k), k)
-                cut = ((n - w) // 2, (n - h) // 2, (n - w) // 2 + w, (n - h) // 2 + h)  # centred in the shrinking pane
-                body = Image.composite(o.crop(cut), body, a.crop(cut))
-            frame.paste(body, (mid[0] - w // 2, mid[1] - h // 2), shape)
-        else:
-            k = (t - 0.74) / 0.26
-            d = int(orb * (1 - 0.25 * k))
-            o, a = orb_img(d, -30 * k, (1 - k) ** 1.5)  # keeps turning a little as it fades
-            frame.paste(o, (mid[0] - d // 2, mid[1] - d // 2), a)
-        self.photo = ImageTk.PhotoImage(frame, master=self.top)
-        self.c.itemconfigure(self.bg, image=self.photo)
-        self.top.after(4, self.close_frame)
+        effects.animate_close(self.top, self.c, self.bg, self.raw, self.mask, self.logo_img, px(RADIUS), S,
+                              CLOSE_SECONDS, on_photo=lambda p: setattr(self, "photo", p))
 
     def start_animation(self):
         if not self.animating:

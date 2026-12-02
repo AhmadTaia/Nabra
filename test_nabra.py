@@ -339,4 +339,8 @@ with tempfile.TemporaryDirectory() as d:
             f.write("".join(l + chr(10) for l in lines))
         assert settings.nabra_busy() is busy, lines
     settings.HERE = old_here
+import effects
+from PIL import Image
+m = effects.rounded_mask(100, 120, 20)
+assert m.size == (100, 120) and m.getpixel((0, 0)) == 0 and m.getpixel((50, 60)) == 255
 print("settings ok")

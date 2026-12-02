@@ -12,6 +12,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageGrab, ImageTk
 
 from live import _get, _json, scores  # one HTTP helper and user agent for every lookup; today's football scores
 from pill import S  # the process is DPI-aware (pill.py): sizes are in real pixels
+import effects
 
 W, H, PAD, RADIUS = int(440 * S), int(600 * S), int(28 * S), int(34 * S)
 TEXT, MUTED, LINK = "#ffffff", "#d4d4da", "#e9e9f0"  # crisp white text, softer silver for the question, pale links
@@ -214,7 +215,8 @@ def show(question, text, panels=()):
 
 
 def _glass(x, y):
-    bg = ImageGrab.grab((x, y, x + W, y + H)).filter(ImageFilter.GaussianBlur(26 * S))
+    raw = ImageGrab.grab((x, y, x + W, y + H))
+    bg = raw.filter(ImageFilter.GaussianBlur(26 * S))
     luma = sum(bg.convert("L").getdata()) / (W * H * 255)
     # silver frost: mostly grey (the desktop's colours barely show), a neutral tint so the white text stays readable
     bg = Image.blend(bg.convert("L").convert("RGB"), bg, 0.35)
@@ -234,7 +236,20 @@ def _glass(x, y):
     shade.putalpha(fade.point(lambda v: max(0, (v - 170) * 25 // 85)))  # only a hint: the glass stays silver
     for layer in (sheen, shade, edge):
         card = Image.alpha_composite(card, layer)
-    return card.convert("RGB")
+    return card.convert("RGB"), raw
+
+
+_CARD_MASK = None
+_LOGO = None
+
+
+def _card_assets():
+    global _CARD_MASK, _LOGO
+    if _CARD_MASK is None:
+        _CARD_MASK = effects.rounded_mask(W, H, RADIUS)
+    if _LOGO is None:
+        _LOGO = Image.open(effects.LOGO_PATH).convert("RGBA")
+    return _CARD_MASK, _LOGO
 
 
 def _fit(font, text, width):
@@ -249,9 +264,9 @@ def _fit(font, text, width):
 class Card:
     def __init__(self, root, question, items):
         x, y = (root.winfo_screenwidth() - W) // 2, (root.winfo_screenheight() - H) // 2
-        glass = _glass(x, y)
+        glass, self.raw = _glass(x, y)
         self.photos = [ImageTk.PhotoImage(glass, master=root)]  # keep references: Tk drops images that are collected
-        self.top = top = tk.Toplevel(root)
+        self.top = self._win = top = tk.Toplevel(root)
         top.overrideredirect(True)
         top.attributes("-topmost", True)
         top.geometry(f"{W}x{H}+{x}+{y}")
@@ -729,24 +744,17 @@ class Card:
         webbrowser.open(url)
 
     def close(self, animate=True):
+        if not animate:  # a new card is coming: its glass is grabbed from the screen, so this one must be gone now
+            self.top = None
+            if self._win and self._win.winfo_exists():
+                self._win.destroy()
+            return
         if not self.top:
             return
         top, self.top = self.top, None  # None at once: scrolling and second clicks stop here
-        if not animate:  # a new card is coming: its glass is grabbed from the screen, so this one must be gone now
-            top.destroy()
-            return
-        x, y = top.winfo_x(), top.winfo_y()
-
-        def step(i, frames=11):
-            t = i / frames
-            ease = t * t * (3 - 2 * t)  # smoothstep: soft start and soft stop
-            top.attributes("-alpha", 1 - ease)
-            top.geometry(f"+{x}+{y + round(18 * S * ease)}")  # drifts down a little as it fades
-            if i < frames:
-                top.after(15, step, i + 1)
-            else:
-                top.destroy()
-        step(1)
+        mask, logo = _card_assets()
+        effects.animate_close(top, self.c, self.fixed[0][0], self.raw, mask, logo, RADIUS, S,
+                              on_photo=lambda p: self.photos.__setitem__(0, p))
 
 
 def _ui():
