@@ -374,8 +374,7 @@ class Settings:
         self.logo = ImageTk.PhotoImage(self.logo_img.resize((px(40), px(40)), Image.LANCZOS),
                                        master=top)
         c.create_image(px(L - 2), px(18), image=self.logo, anchor="nw")
-        self.text(None, L + 46, 7, "Nabra", font=(self.brand, 23, "bold italic"))
-        self.text(None, L + 49, 52, spaced("Settings"), font=(self.med, 7), fill=FAINT)
+        self.text(None, L + 48, 36, "Nabra", font=(self.brand, 23, "bold italic"), anchor="w")
         close = self.text(None, R - 6, 37, "✕", font=("Segoe UI", 11), fill=MUTED, anchor="center")
         self.hit(None, (R - 22, 22, R + 10, 52), self.close, close, MUTED)
         self.tab_text = {}
