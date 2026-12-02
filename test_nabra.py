@@ -114,6 +114,19 @@ replies = iter([(200, b'{"candidates": [{"finishReason": "OTHER"}]}'),  # no tex
                 (200, b'{"candidates": [{"content": {"parts": [{"text": " Hi. "}]}}]}')])
 real_post, nabra._post = nabra._post, lambda model, body: next(replies)
 assert nabra.gemini([{"text": "x"}], ("a", "b")) == "Hi."
+# daily 429 quota exhaustion skips immediately to the next model (no sleep) and remembers the exhausted model
+seen_models = []
+def daily_429(model, body):
+    seen_models.append(model)
+    if model == "m1":
+        return 429, b'{"error":{"details":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}}'
+    return 200, b'{"candidates": [{"content": {"parts": [{"text": "Ok."}]}}]}'
+nabra._exhausted.clear()
+nabra._post = daily_429
+assert nabra.gemini([{"text": "x"}], ("m1", "m2")) == "Ok." and seen_models == ["m1", "m2"]
+seen_models.clear()
+assert nabra.gemini([{"text": "x"}], ("m1", "m2")) == "Ok." and seen_models == ["m2"]  # m1 skipped
+nabra._exhausted.clear()
 nabra._post = real_post
 
 import os, tempfile
@@ -228,6 +241,10 @@ def slow_first(*a, **k):  # Gemini sitting on the first request: the hedged seco
 nabra.gemini, nabra.HEDGE_AFTER = slow_first, 0.1
 start = _t.time()
 assert nabra.hedged([], ()) == "fast" and _t.time() - start < 1
+# fast reply: hedged() sends only 1 request (does not burn quota on duplicate simultaneous calls)
+fast_calls = []
+nabra.gemini, nabra.HEDGE_AFTER = (lambda *a, **k: fast_calls.append(a[1]) or "quick"), 1.5
+assert nabra.hedged([], ("m1", "m2")) == "quick" and fast_calls == [("m1", "m2")]
 nabra.HEDGE_AFTER = 2.5
 prompts.clear()
 nabra.gemini = lambda parts, models, json_mode=False: prompts.append(json_mode) or '{"q": "PL standings", "topics": ["pl"], "only_table": true}'

@@ -23,9 +23,9 @@ COPILOT_EXTRAS = {91, 42, 64}  # Win, Shift and the unnamed scan 64 that come wi
 NOTES_DIR = CFG["notes_folder"]
 # dictation: lite was the most accurate in the English benchmark (0.92) and the only model whose free daily
 # quota held up; the speech model ran out of quota after a few clips, so it is only the backup
-AUDIO_MODELS = ("gemini-flash-lite-latest", "gemini-3.5-transcribe")
+AUDIO_MODELS = ("gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3.5-transcribe")
 # note summaries: Pro needs a paid (billing-enabled) API key; on the free tier it answers 429 and lite takes over
-TEXT_MODELS = ("gemini-pro-latest", "gemini-flash-lite-latest")
+TEXT_MODELS = ("gemini-pro-latest", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
 API_KEY = CFG["api_key"] or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
 READ_WAIT = 0.05            # mic is read every 50 ms (see mic_reader)
 BUFFER = RATE // 2           # 0.5 s device buffer: the default ~10 ms overflowed between reads and lost half the audio
@@ -60,7 +60,7 @@ TRANSCRIBE_RULES = (
 TRANSCRIBE_PROMPT = TRANSCRIBE_RULES + " Output only the transcript, or nothing."
 # a follow-up dictation soon after the last one, with nothing typed in between, may finish the same sentence
 CONTEXT_SECONDS = 30
-CONTEXT_MODELS = ("gemini-flash-lite-latest", "gemini-flash-latest")  # need JSON + reasoning, not just transcription
+CONTEXT_MODELS = ("gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-flash-latest")  # need JSON + reasoning, not just transcription
 CONTINUE_PROMPT = TRANSCRIBE_RULES + """
 The speaker dictated this a few seconds ago and it is already typed: «PREV»
 Decide whether this new audio continues that same sentence or thought:
@@ -119,36 +119,76 @@ def _post(model, body):
     return r.status, raw
 
 
+_exhausted, _exhausted_lock = {}, threading.Lock()  # model -> unix time when daily/long 429 cooldown expires
+
+
+def _active_models(models):
+    """Models not known to be out of daily quota, preserving order (falls back to all if every model is marked)."""
+    now = time.time()
+    with _exhausted_lock:
+        ready = [m for m in models if now >= _exhausted.get(m, 0)]
+    return tuple(ready) if ready else tuple(models)
+
+
+def _mark_exhausted(model, raw):
+    """If 429 is a daily quota limit (or asks to wait > 60 s), remember it so we skip retrying and sleeping."""
+    if b"PerDay" in raw:
+        delay = 3600
+    else:
+        m = re.search(rb'"retryDelay"\s*:\s*"(\d+)s"', raw)
+        delay = int(m[1]) if m else 0
+    if delay <= 60:
+        return False
+    with _exhausted_lock:
+        _exhausted[model] = time.time() + min(delay, 3600)
+    return True
+
+
 def gemini(parts, models, json_mode=False):
     body = {"contents": [{"parts": parts}]}
     if json_mode:
         body["generationConfig"] = {"responseMimeType": "application/json"}
-    body, model = json.dumps(body), 0
-    for attempt in range(4):
+    body, pool = json.dumps(body), list(_active_models(models))
+    model, last_err = 0, None
+    attempts = max(4, len(pool) + 1)
+    for attempt in range(attempts):
+        if not pool:
+            break
+        cur = pool[model]
         try:
-            status, raw = _post(models[model], body)
+            status, raw = _post(cur, body)
         except TimeoutError as e:
-            model = (model + 1) % len(models)  # this model is hanging: try the other one
-            if attempt == 3:
-                raise RuntimeError(f"Gemini unreachable: {e}") from e
+            last_err = RuntimeError(f"Gemini unreachable: {e}")
+            model = (model + 1) % len(pool)  # this model is hanging: try the other one
+            if attempt == attempts - 1:
+                raise last_err from e
             continue
         except (http.client.HTTPException, OSError) as e:  # dropped connection: retry fresh, same model
-            if attempt == 3:
-                raise RuntimeError(f"Gemini unreachable: {e}") from e
+            last_err = RuntimeError(f"Gemini unreachable: {e}")
+            if attempt == attempts - 1:
+                raise last_err from e
             continue
         if status == 200:
             candidate = (json.loads(raw).get("candidates") or [{}])[0]
             content = candidate.get("content", {}).get("parts")
-            if content is None and attempt < 3:  # answered without text (filtered/blocked): ask the other model
-                model = (model + 1) % len(models)
+            if content is None and attempt < attempts - 1:  # answered without text (filtered/blocked): ask the other model
+                model = (model + 1) % len(pool)
                 continue
             return "".join(p.get("text", "") for p in content or []).strip()
-        if status in (429, 500, 503) and attempt < 3:  # quota, rate limit or overload: switch model
-            model = (model + 1) % len(models)
+        last_err = RuntimeError(f"Gemini HTTP {status}: {raw.decode(errors='replace')[:300]}")
+        if status == 429 and _mark_exhausted(cur, raw):
+            pool.pop(model)  # daily quota gone: drop this model right away and try the next without sleeping
+            if not pool:
+                raise last_err
+            model %= len(pool)
+            continue
+        if status in (429, 500, 503) and attempt < attempts - 1:  # transient rate limit or overload: switch model
+            model = (model + 1) % len(pool)
             if model == 0:  # every model refused: back off before going round again
                 time.sleep(5 * (attempt + 1))
             continue
-        raise RuntimeError(f"Gemini HTTP {status}: {raw.decode(errors='replace')[:300]}")
+        raise last_err
+    raise last_err or RuntimeError("No Gemini models configured")
 
 
 _hedge = ThreadPoolExecutor(8)
@@ -156,16 +196,17 @@ HEDGE_AFTER = 1.5  # s; the lite models answer in ~0.8 s or, at random, ~7 s (Go
 
 
 def hedged(parts, models, json_mode=False):
-    """gemini() raced: the same request to each model at once, one more after HEDGE_AFTER if none has answered,
-    first good reply wins. Only for the Alt+Copilot helper, where waiting is felt; costs 2-3 requests per call."""
-    rotations = [models[i:] + models[:i] for i in range(len(models))] or [models]  # each starts on another model
-    pending = {_hedge.submit(gemini, parts, m, json_mode) for m in rotations}
+    """gemini() with latency hedging: start 1 request (saves daily quota), launch 1 backup after HEDGE_AFTER
+    if the first hasn't answered yet; first good reply wins."""
+    ordered = _active_models(models)
+    backup = ordered[1:] + ordered[:1] if len(ordered) > 1 else ordered
+    pending = {_hedge.submit(gemini, parts, ordered, json_mode)}
     extra, error = True, None
     while pending:
         done, pending = wait(pending, HEDGE_AFTER if extra else None, return_when=FIRST_COMPLETED)
-        if not done and extra:  # all still slow: one more try usually lands in the fast lane
+        if not done and extra:  # still slow: one backup try on the next model usually lands in the fast lane
             extra = False
-            pending.add(_hedge.submit(gemini, parts, models, json_mode))
+            pending.add(_hedge.submit(gemini, parts, backup, json_mode))
             continue
         for f in done:
             if f.exception() is None:
@@ -264,7 +305,7 @@ def transcribe(audio):
     return clean_fillers(gemini([_audio_part(audio), {"text": with_words(TRANSCRIBE_PROMPT)}], AUDIO_MODELS))
 
 
-ASK_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest")  # raced by hedged(); flash is overloaded (503) or over quota
+ASK_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-flash-lite-preview")  # distinct quota buckets; raced only if slow
 ROUTE_PROMPT = (
     "Today is {today}. In this recording the user asks a question out loud. Reply with JSON only: "
     '{{"q": the question as you heard it, cleaned up ("" if no question was asked), '
