@@ -14,7 +14,7 @@ WMO = ("0 clear, 1-3 partly cloudy to overcast, 45/48 fog, 51-57 drizzle, 61-67 
 
 def _get(url):
     # descriptive agent: Wikipedia throttles anonymous-looking clients with 429
-    agent = "Nabra/1.0 (personal desktop voice assistant; low volume)"
+    agent = "Nabra/1.2 (https://github.com/AhmadTaia/Nabra; personal desktop voice assistant, low volume)"
     # no-cache: ask CDNs for the current table, not a copy from before the last game
     return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": agent, "Cache-Control": "no-cache"}),
                                   timeout=6).read()
@@ -389,16 +389,18 @@ def news(query):
 def wiki(query):
     """The top 3 matching articles' intros, and from the best one the paragraphs that match the question most
     (the answer is often deep in the article, not in its intro); each article numbered [#k] so the answer can cite it."""
-    pages = _json("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
-        "action": "query", "generator": "search", "gsrsearch": query, "gsrlimit": 3, "prop": "extracts|info",
-        "exintro": 1, "explaintext": 1, "exlimit": 3, "inprop": "url", "format": "json"}))["query"]["pages"].values()
-    pages = sorted(pages, key=lambda p: p.get("index", 0))
-    deep = ""
-    if pages:
+    api = "https://en.wikipedia.org/w/api.php?"
+    with ThreadPoolExecutor(2) as pool:  # both at once: the top match's full text no longer waits for the intros
+        whole = pool.submit(_json, api + urllib.parse.urlencode({
+            "action": "query", "generator": "search", "gsrsearch": query, "gsrlimit": 1, "prop": "extracts",
+            "explaintext": 1, "format": "json"}))
+        pages = _json(api + urllib.parse.urlencode({
+            "action": "query", "generator": "search", "gsrsearch": query, "gsrlimit": 3, "prop": "extracts|info",
+            "exintro": 1, "explaintext": 1, "exlimit": 3, "inprop": "url", "format": "json"})).get("query", {})
+        pages = sorted(pages.get("pages", {}).values(), key=lambda p: p.get("index", 0))  # no match: no pages
+        deep = ""
         try:
-            full = next(iter(_json("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
-                "action": "query", "prop": "extracts", "explaintext": 1, "titles": pages[0]["title"],
-                "format": "json"}))["query"]["pages"].values())).get("extract", "")
+            full = next(iter(whole.result()["query"]["pages"].values()), {}).get("extract", "") if pages else ""
             words = {w for w in re.findall(r"\w{4,}", query.lower())}
             paras = [x.strip() for x in full.split("\n") if len(x.strip()) > 80][1:]
             best = sorted(paras, key=lambda x: -len(words & set(re.findall(r"\w{4,}", x.lower()))))[:3]

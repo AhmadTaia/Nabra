@@ -103,19 +103,26 @@ def _wiki(query, **props):
 
 def picture(query):
     """(url, image) of the best-matching Wikipedia article's lead picture, or None. Free, no key, real photos."""
-    try:
-        # top 5 matches, any licence (crests and logos are non-free): the best-ranked one that has a picture
-        pages = _json("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
-            "action": "query", "generator": "search", "gsrsearch": query, "gsrlimit": 5, "format": "json",
-            "prop": "pageimages", "piprop": "thumbnail", "pithumbsize": 640, "pilicense": "any"})).get("query", {}).get("pages", {})
-        words = {w for w in re.findall(r"\w+", query.lower()) if len(w) > 2}
-        # only a page whose title shares a word with the subject: no article for it means no picture, not a random one
-        thumb = next((p["thumbnail"]["source"] for p in sorted(pages.values(), key=lambda p: p["index"])
-                      if "thumbnail" in p and words & set(re.findall(r"\w+", p["title"].lower()))), None)
-        return (thumb, Image.open(BytesIO(_get(thumb))).convert("RGBA")) if thumb else None  # RGBA: logos keep see-through
-    except Exception as e:  # no picture is fine; the answer still shows
-        print("picture failed:", query, e)
-        return None
+    api = "https://en.wikipedia.org/w/api.php?"
+    props = {"prop": "pageimages", "piprop": "thumbnail", "pithumbsize": 640, "pilicense": "any", "format": "json"}
+    for attempt in range(2):  # one retry: Wikipedia sometimes turns a burst away with 429
+        try:
+            # the exact article first (the router names it; redirects catch spellings), any licence (crests are non-free)
+            pages = _json(api + urllib.parse.urlencode({"action": "query", "titles": query, "redirects": 1, **props}))
+            thumb = next((p["thumbnail"]["source"] for p in pages.get("query", {}).get("pages", {}).values()
+                          if "thumbnail" in p), None)
+            if not thumb:  # else the best-ranked of the top 5 search matches that has a picture
+                pages = _json(api + urllib.parse.urlencode({"action": "query", "generator": "search", "gsrsearch": query,
+                                                            "gsrlimit": 5, **props})).get("query", {}).get("pages", {})
+                words = {w for w in re.findall(r"\w+", query.lower()) if len(w) > 2}
+                # only a page whose title shares a word with the subject: no picture rather than a random one
+                thumb = next((p["thumbnail"]["source"] for p in sorted(pages.values(), key=lambda p: p["index"])
+                              if "thumbnail" in p and words & set(re.findall(r"\w+", p["title"].lower()))), None)
+            return (thumb, Image.open(BytesIO(_get(thumb))).convert("RGBA")) if thumb else None  # RGBA: logos keep see-through
+        except Exception as e:  # no picture is fine; the answer still shows
+            print("picture failed:", query, e)
+            time.sleep(0.5)
+    return None
 
 
 def search_link(query):
@@ -224,9 +231,10 @@ def show(question, text, panels=()):
     _jobs.put(("final", question, items))
 
 
-def open_stream(question):
-    """Thread-safe: open the card now with just the question; stream_text() types the answer in."""
-    _jobs.put(("open", question))
+def open_stream(question, image=""):
+    """Thread-safe: open the card now with just the question; stream_text() types the answer in, and the picture
+    (an image query already started by prefetch_lookups) shows on top as soon as it has loaded."""
+    _jobs.put(("open", question, image))
 
 
 def stream_text(text):
@@ -800,6 +808,29 @@ class Card:
             effects.fine_timer(True)
             self._type()
 
+    def stream_picture(self, query):
+        """Put the picture above the streamed text as soon as its lookup (started by nabra.ask) is done."""
+        future = _lookups.get(("img", query))
+        if not self.top or not future:
+            return
+        if not future.done():
+            self.top.after(80, self.stream_picture, query)
+            return
+        found = future.result()
+        if not found:
+            return
+        img = found[1].copy()
+        img.thumbnail((W - 2 * PAD, int(260 * S)))  # sized as the finished card draws it, so the swap does not jump
+        self.photos.append(ImageTk.PhotoImage(img, master=self.top))
+        x, y = self.c.coords(self.stream_item)
+        self.c.create_image(x, y + 6 * S, image=self.photos[-1], anchor="nw")
+        self.c.move(self.stream_item, 0, img.height + 18 * S)
+        self.bottom += img.height + 18 * S
+        self.c.configure(scrollregion=(0, 0, W, max(H, self.bottom)))
+        self.c.tag_raise("fade")
+        self.c.tag_raise(self.close_item)
+        self._edges()
+
     def _type(self):
         """Reveal the streamed text a few letters per frame (~60 fps) instead of in jumps; the bigger the backlog,
         the faster it goes, so it never falls far behind Gemini."""
@@ -920,6 +951,8 @@ def _ui():
             if card:
                 card.close(animate=False)
             card = Card(root, job[1], [("stream", "")]) if job[0] == "open" else Card(root, *job[1:])
+            if job[0] == "open" and job[2]:
+                card.stream_picture(job[2])
         root.after(40, poll)
     poll()
     root.mainloop()

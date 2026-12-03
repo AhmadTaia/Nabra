@@ -226,7 +226,7 @@ nabra.gemini = fake_gemini
 nabra.live.gather = lambda topics, search, place: (asked.update(topics=topics) or "1. Arsenal 29 pts",
                                                   [("Premier League table · ESPN", "https://www.espn.com/x")], ["panel"])
 assert nabra.ask(np.zeros(RATE, np.float32)) == ("Who leads the Premier League?",
-    "Arsenal lead.\n[image: Arsenal F.C.]\nBy 6 points.\n[source: Premier League]\n[source: 2026-27 Premier League]"
+    "[image: Arsenal F.C.]\nArsenal lead.\nBy 6 points.\n[source: Premier League]\n[source: 2026-27 Premier League]"
     "\n[link: Premier League table · ESPN | https://www.espn.com/x]", ["panel"])
 assert early == [("img", "Arsenal F.C."), ("src", "Premier League"), ("src", "2026-27 Premier League")]
 assert asked["topics"] == ["pl"] and "1. Arsenal 29 pts" in prompts[-1]  # the answer is written from the live data
@@ -234,7 +234,7 @@ nabra.gemini = lambda parts, models, json_mode=False: '{"q": "", "topics": []}'
 assert nabra.ask(np.zeros(RATE, np.float32)) == ("", "", [])  # nothing asked: no card
 prompts.clear()
 nabra.gemini = lambda parts, models, json_mode=False: prompts.append(json_mode) or '{"q": "What is pi?", "topics": [], "answer": "About 3.14."}'
-assert nabra.ask(np.zeros(RATE, np.float32))[1].startswith("About 3.14.") and prompts == [True]  # timeless: one call, no answer call
+assert nabra.ask(np.zeros(RATE, np.float32))[1].startswith("About 3.14.") and set(prompts) == {True}  # timeless: no answer call (the route call races 2 models)
 # citations: only the cited live pages are listed, numbered as in the text; the card draws [n] as superscripts
 nabra.gemini = lambda parts, models, json_mode=False: ('{"q": "Who won?", "topics": ["web"], "sources": ["X"]}' if json_mode
                                                        else "PSG won [2], on penalties [1, 2].")

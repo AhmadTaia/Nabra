@@ -195,12 +195,14 @@ _hedge = ThreadPoolExecutor(8)
 HEDGE_AFTER = 1.2  # s; the lite models answer in ~0.8 s or, at random, ~7-15 s (Google queueing)
 
 
-def hedged(parts, models, json_mode=False):
-    """gemini() with latency hedging: start 1 request (saves daily quota); every HEDGE_AFTER without an answer,
-    start one more on the next model, until each model is racing; first good reply wins."""
+def hedged(parts, models, json_mode=False, start=1):
+    """gemini() with latency hedging: start `start` requests (1 saves daily quota); every HEDGE_AFTER without an
+    answer, start one more on the next model, until each model is racing; first good reply wins."""
     ordered = _active_models(models)
     backups = [ordered[i:] + ordered[:i] for i in range(1, len(ordered))] or [ordered]
     pending = {_hedge.submit(gemini, parts, ordered, json_mode)}
+    while backups and len(pending) < start:
+        pending.add(_hedge.submit(gemini, parts, backups.pop(0), json_mode))
     error = None
     while pending:
         done, pending = wait(pending, HEDGE_AFTER if backups else None, return_when=FIRST_COMPLETED)
@@ -249,7 +251,8 @@ def streamed(parts, models, on_text):
         threading.Thread(target=run, args=(started, ordered[started % len(ordered)]), daemon=True).start()
         started += 1
 
-    start()
+    for _ in range(min(2, len(ordered))):  # 2 racing from the start, as for the routing call
+        start()
     try:
         while True:
             try:
@@ -266,7 +269,7 @@ def streamed(parts, models, on_text):
             if kind == "text":
                 text += value
                 on_text(text)
-            elif kind == "done":
+            elif kind == "done" and winner is not None:  # a stream that ends without a word counts as failed
                 return text.strip()
             else:
                 failed += 1
@@ -384,8 +387,10 @@ ROUTE_PROMPT = (
     '(e.g. "2026 UEFA Champions League final" for the latest winner), else "", '
     '"place": the city if the user named one for weather or prayer times, else "", '
     '"only_table": true if the user just asks for league or F1 standings/tables and nothing else, else false, '
-    '"image": the English Wikipedia article title of the main person, team, place, thing or event asked about '
-    '("" if the question has no clear subject to picture), '
+    '"image": the exact English Wikipedia article title of the main person, team, place, thing or event asked about, '
+    'correctly spelled even if the user mispronounced it; when the answer is a person (who holds an office, who won, '
+    'who scored, who founded...), that person\'s article (e.g. "Vladimir Putin" for "President of Russia"), and '
+    'always one for a question about a person ("" only if the question has no clear subject to picture), '
     '"sources": 2 English Wikipedia article titles or short web search queries to fact-check the answer, on '
     'different topics}}. '
     "Use the league and F1 topics for standings, tables, positions and points (all five big leagues = pl, laliga, "
@@ -463,7 +468,8 @@ def ask(audio, stream=False):
     if is_silent(audio):
         return "", "", []
     today = datetime.date.today().strftime("%A %d %B %Y")
-    raw = hedged([_audio_part(audio), {"text": ROUTE_PROMPT.format(today=today)}], ASK_MODELS, json_mode=True)
+    # 2 racing from the start: this call is on the critical path and Gemini's lite lane is fast or very slow, at random
+    raw = hedged([_audio_part(audio), {"text": ROUTE_PROMPT.format(today=today)}], ASK_MODELS, json_mode=True, start=2)
     try:
         route = json.loads(raw)
     except json.JSONDecodeError:  # the model sometimes writes a broken \u escape (seen for "Barça"): drop it, retry
@@ -488,19 +494,17 @@ def ask(audio, stream=False):
     answer.prefetch_lookups([("img", image)] * bool(image) + [("src", x) for x in sources])  # load during the answer
     ready = str(route.get("answer") or "").strip() if not route.get("topics") else ""  # timeless: answered in the 1st call
     if stream and not ready and route.get("only_table") is not True:
-        answer.open_stream(q)  # the card opens now, with the question; the answer types in while the data loads
+        answer.open_stream(q, image)  # the card opens now, with the question; the answer types in while the data loads
     data, links, panels = live.gather(route.get("topics") or [], route.get("search") or q, route.get("place") or "")
     answer.prefetch(panels)  # logos and headshots load while Gemini writes the answer
     if route.get("only_table") is True and panels:  # "PL standings": just the tables, no text (and no 2nd call)
         return q, "", panels
     prompt = [{"text": ANSWER_PROMPT.format(today=today, q=q, data=data or "(none needed)")}]
     text = ready or (streamed(prompt, ASK_MODELS, answer.stream_text) if stream else hedged(prompt, ASK_MODELS))
-    first, _, rest = text.partition("\n")  # the picture goes right under the first line, as the model used to put it
     cited = [k for k in range(1, len(links) + 1) if f"[{k}]" in text or re.search(rf"\[[\d, ]*\b{k}\b[\d, ]*\]", text)]
     extra = ("".join(f"\n[link: {sup(k)}  {links[k - 1][0]} | {links[k - 1][1]}]" for k in cited) if cited  # cited pages
              else "".join(f"\n[source: {x}]" for x in sources) + "".join(f"\n[link: {t} | {u}]" for t, u in links))
-    body = (text if not image else f"[image: {image}]\n{text}" if first.lstrip().startswith("|")  # never split a table
-            else f"{first}\n[image: {image}]\n{rest}")
+    body = f"[image: {image}]\n{text}" if image else text  # the picture on top, where the streamed card shows it
     return q, body.rstrip() + extra, panels
 
 
