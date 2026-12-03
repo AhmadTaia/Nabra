@@ -284,31 +284,32 @@ def _card_assets():
     return _CARD_MASK, _LOGO
 
 
-def _bead(size, lit):
-    """The scroll thumb: a short, wide bead of frosted white glass: lit across its width, a bright gloss streak near
-    the top-left, a thin cool rim so it shows on the white card, a little see-through, and a soft shadow under it."""
-    k, w = 4, max(6, int(6 * S))
-    bw, bh = w * k, size * k
-    W4, H4, pad = bw + 6 * k, bh + 6 * k, 3 * k
-    shadow = Image.new("L", (W4, H4))
-    ImageDraw.Draw(shadow).rounded_rectangle((pad, pad + 2 * k, pad + bw, pad + bh + 2 * k), bw // 2, fill=95)
-    out = Image.new("RGBA", (W4, H4))
+def _rail(length, fade):
+    """The orb's track: a hairline groove in the glass (a soft grey line with a white highlight beside it, so it
+    shows on the white card), fading out at both ends."""
+    w = max(4, int(4 * S))
+    ends = np.minimum(1, np.minimum(np.arange(length), np.arange(length)[::-1]) / (0.12 * length))[:, None]
+    alpha = np.zeros((length, w))
+    alpha[:, w // 2 - 1] = 130  # the groove
+    alpha[:, w // 2] = 230  # its lit edge, a px to the right
+    rgb = np.zeros((length, w, 3))
+    rgb[:, w // 2 - 1] = (128, 132, 140)
+    rgb[:, w // 2] = 255
+    return Image.fromarray(np.dstack([rgb, alpha * ends * fade]).astype(np.uint8), "RGBA")
+
+
+def _orb(turn, fade):
+    """The scroll thumb: a small Nabra orb, turned (it rolls down the rail), with a soft shadow under it."""
+    d, k = int(19 * S), 4
+    logo = _card_assets()[1].resize((d * k, d * k), Image.LANCZOS).rotate(turn, Image.BICUBIC)
+    out = Image.new("RGBA", ((d + 6) * k, (d + 6) * k))
+    shadow = Image.new("L", out.size)
+    ImageDraw.Draw(shadow).ellipse((3 * k, 4 * k, (d + 3) * k, (d + 4) * k), fill=90)
     out.putalpha(shadow.filter(ImageFilter.GaussianBlur(1.5 * k)))
-    x, y = np.linspace(-1, 1, bw)[None, :], np.linspace(0, 1, bh)[:, None]
-    light = np.sqrt(np.clip(1 - x * x, 0, 1)) * (1 - 0.12 * y)  # round across, a touch darker toward the bottom
-    lo, hi = np.array([214, 217, 223]), np.array([255, 255, 255])  # cool frosted edge -> pure white crown
-    rgb = lo + (hi - lo) * light[..., None]
-    gloss = np.exp(-((x + 0.35) / 0.2) ** 2) * np.exp(-((y - 0.22) / 0.28) ** 2)  # the shine, upper left
-    rgb = rgb + (255 - rgb) * (0.9 * gloss)[..., None]
-    body = Image.new("L", (W4, H4))
-    ImageDraw.Draw(body).rounded_rectangle((pad, pad, pad + bw - 1, pad + bh - 1), bw // 2, fill=245 if lit else 210)  # frosted: the glass shows through a little
-    rim = Image.new("L", (W4, H4))
-    ImageDraw.Draw(rim).rounded_rectangle((pad, pad, pad + bw - 1, pad + bh - 1), bw // 2, outline=150, width=k)
-    face = Image.new("RGB", (W4, H4))
-    face.paste(Image.fromarray(rgb.astype(np.uint8)), (pad, pad))
-    face = Image.composite(Image.new("RGB", (W4, H4), (160, 164, 172)), face, rim)
-    out = Image.alpha_composite(out, Image.merge("RGBA", (*face.split(), body)))
-    return out.resize((W4 // k, H4 // k), Image.LANCZOS)
+    out.alpha_composite(logo, (3 * k, 3 * k))
+    out = out.resize((d + 6, d + 6), Image.LANCZOS)
+    out.putalpha(out.getchannel("A").point(lambda v: int(v * fade)))
+    return out
 
 
 def _fit(font, text, width):
@@ -406,21 +407,35 @@ class Card:
         # text melts into the glass at the edges instead of being cut off (the top one also clears the ✕). Each fade
         # is only as strong as the content running under it (one of 9 levels per frame), so nothing is dimmed at rest
         self.fade_h, self.fade_levels, self.fade_items = {True: int(66 * S), False: int(48 * S)}, {}, {}
-        for top_edge, fh in self.fade_h.items():
-            strip = glass.crop((0, 0, W, fh) if top_edge else (0, H - fh, W, H)).convert("RGBA")
-            g = Image.linear_gradient("L").resize((W, fh))  # 0 at the top of the strip, 255 at its bottom
+        self.fade_deep = {}  # frosted depth: taller, milkier bands while scrolling, deeper the faster it goes
+
+        def band(top_edge, h, milk=0.0):
+            strip = glass.crop((0, 0, W, h) if top_edge else (0, H - h, W, H)).convert("RGB")
+            strip = Image.blend(strip, Image.new("RGB", strip.size, (255, 255, 255)), milk)
+            g = Image.linear_gradient("L").resize((W, h))  # 0 at the top of the strip, 255 at its bottom
             lo, hi = (0.35, 1.0) if top_edge else (0.0, 0.75)  # solid glass by the edge (and behind the ✕)
             ramp = g.point(lambda v, lo=lo, hi=hi: int(255 * (lambda x: x * x * (3 - 2 * x))(  # smoothstep ramp
                 min(1.0, max(0.0, (v / 255 - lo) / (hi - lo))))))
-            ramp = ImageChops.invert(ramp) if top_edge else ramp
-            self.fade_levels[top_edge] = [ImageTk.PhotoImage(Image.merge("RGBA", (*strip.split()[:3], ramp.point(
+            return strip, ImageChops.invert(ramp) if top_edge else ramp
+
+        for top_edge, fh in self.fade_h.items():
+            strip, ramp = band(top_edge, fh)
+            self.fade_levels[top_edge] = [ImageTk.PhotoImage(Image.merge("RGBA", (*strip.split(), ramp.point(
                 lambda v, k=k: v * k // 8))), master=root) for k in range(9)]
-            item = c.create_image(0, 0 if top_edge else H - fh, image=self.fade_levels[top_edge][0], anchor="nw",
-                                  tags=("fade",))
+            item = c.create_image(0, 0 if top_edge else H, image=self.fade_levels[top_edge][0],
+                                  anchor="nw" if top_edge else "sw", tags=("fade",))  # bottom bands grow upward
             self.fade_items[top_edge] = item
-            self.fixed.append((item, 0, 0 if top_edge else H - fh))
-        self.thumbs, self.thumb_lit = {}, False  # the scroll thumb: a thin frosted pill, brighter while moving
-        self.thumb = c.create_image(W - int(8 * S), 0, anchor="ne", state="hidden", tags=("fade",))
+            self.fixed.append((item, 0, 0 if top_edge else H))
+        def deep_bands():  # made once the card is open (they took ~0.6 s), long before anyone scrolls fast
+            if self.top:
+                self.fade_deep = {e: [ImageTk.PhotoImage(Image.merge("RGBA", (*strip.split(), ramp)), master=root)
+                                      for strip, ramp in (band(e, int(fh * (1 + 0.45 * d)), 0.07 * d) for d in range(1, 5))]
+                                  for e, fh in self.fade_h.items()}
+        top.after(900, deep_bands)
+        # depth: the frost while moving; glow: the orb rail's fade-in; moved: when the content last moved
+        self.depth, self.glow, self.moved, self.rail_art, self.orb_art = 0.0, 0.0, 0.0, {}, {}
+        self.rail = c.create_image(W - int(17 * S), 0, anchor="n", state="hidden", tags=("fade",))
+        self.thumb = c.create_image(W - int(17 * S), 0, anchor="center", state="hidden", tags=("fade",))
         self.fixed.append((close, W - PAD, PAD))
         self.close_item, self.bottom = close, y + PAD
         c.tag_raise("fade")
@@ -913,30 +928,47 @@ class Card:
             for item, x, y in self.fixed:
                 self.c.coords(item, x, y)
             self.offset += step
-        self._edges(lit=True)
-        if self.pos == self.target:
+            self.moved = now
+        ease = lambda cur, goal, rate: cur + (goal - cur) * (1 - math.exp(-dt * rate))
+        speed = min(1.0, abs(step) / max(dt, 1e-3) / 1400)  # 1400 px/s and up: the deepest frost
+        self.depth = ease(self.depth, speed, 10 if speed > self.depth else 4)  # sinks fast, clears slowly
+        shown = now - self.moved < 0.7  # the orb rail stays a moment after the last move, then fades
+        self.glow = ease(self.glow, 1.0 if shown else 0.0, 12 if shown else 5)
+        self._edges()
+        if self.pos == self.target and self.depth < 0.02 and self.glow < 0.02:
+            self.depth = self.glow = 0.0
+            self._edges()
             self.gliding = False
-            effects.fine_timer(False)
-            self.top.after(700, lambda: self.top and not self.gliding and self._edges())  # the thumb dims again
-            return
+            return effects.fine_timer(False)
         self.top.after(4, self._glide)
 
-    def _edges(self, lit=False):
-        """Fade strength from how far the content runs under each edge, and the scroll thumb's size and place."""
-        room = max(0, self.bottom - H)
+    def _edges(self):
+        """Fade strength from how far the content runs under each edge (deeper frost while scrolling fast), and the
+        orb rolling down its rail at the scroll position, faded in while scrolling."""
+        room, deep = max(0, self.bottom - H), round(4 * self.depth)
         for top_edge, item in self.fade_items.items():
             under = self.offset if top_edge else room - self.offset
-            self.c.itemconfigure(item, image=self.fade_levels[top_edge][min(8, max(0, round(8 * under / self.fade_h[top_edge])))])
-        if not room:
-            return self.c.itemconfigure(self.thumb, state="hidden")
-        track = H - 2 * int(20 * S)
-        size = int(min(max(18 * S, track * H / self.bottom), 34 * S))  # a short bead, not a long bar
-        key = (size, lit)
-        if key not in self.thumbs:
-            self.thumbs[key] = ImageTk.PhotoImage(_bead(size, lit), master=self.top)
-        y = int(20 * S) + (track - size) * self.offset / room
-        self.c.itemconfigure(self.thumb, image=self.thumbs[key], state="normal")
-        self.c.coords(self.thumb, W - int(8 * S), y)
+            level = min(8, max(0, round(8 * under / self.fade_h[top_edge])))
+            art = (self.fade_deep[top_edge][deep - 1] if deep and level == 8 and self.fade_deep
+                   else self.fade_levels[top_edge][level])
+            self.c.itemconfigure(item, image=art)
+        glow = round(6 * self.glow)
+        if not room or not glow:
+            for item in (self.rail, self.thumb):
+                self.c.itemconfigure(item, state="hidden")
+            return
+        top, track = int(26 * S), H - 2 * int(26 * S)
+        if glow not in self.rail_art:
+            self.rail_art[glow] = ImageTk.PhotoImage(_rail(track, glow / 6), master=self.top)
+        travel = track * self.offset / room
+        turn = round(math.degrees(travel / (9.5 * S)) / 15) % 24 * 15  # rolls without slipping: turn = distance / r
+        if (turn, glow) not in self.orb_art:
+            self.orb_art[turn, glow] = ImageTk.PhotoImage(_orb(-turn, glow / 6), master=self.top)
+        x = W - int(17 * S)  # the whole orb inside the card's edge
+        self.c.itemconfigure(self.rail, image=self.rail_art[glow], state="normal")
+        self.c.coords(self.rail, x, top)
+        self.c.itemconfigure(self.thumb, image=self.orb_art[turn, glow], state="normal")
+        self.c.coords(self.thumb, x, top + travel)
 
     def _open(self, url):
         self.keep = True  # the browser takes focus: stay open so more sources can be checked (Esc or ✕ closes)
