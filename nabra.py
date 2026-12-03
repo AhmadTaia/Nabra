@@ -192,21 +192,20 @@ def gemini(parts, models, json_mode=False):
 
 
 _hedge = ThreadPoolExecutor(8)
-HEDGE_AFTER = 1.5  # s; the lite models answer in ~0.8 s or, at random, ~7 s (Google queueing)
+HEDGE_AFTER = 1.2  # s; the lite models answer in ~0.8 s or, at random, ~7-15 s (Google queueing)
 
 
 def hedged(parts, models, json_mode=False):
-    """gemini() with latency hedging: start 1 request (saves daily quota), launch 1 backup after HEDGE_AFTER
-    if the first hasn't answered yet; first good reply wins."""
+    """gemini() with latency hedging: start 1 request (saves daily quota); every HEDGE_AFTER without an answer,
+    start one more on the next model, until each model is racing; first good reply wins."""
     ordered = _active_models(models)
-    backup = ordered[1:] + ordered[:1] if len(ordered) > 1 else ordered
+    backups = [ordered[i:] + ordered[:i] for i in range(1, len(ordered))] or [ordered]
     pending = {_hedge.submit(gemini, parts, ordered, json_mode)}
-    extra, error = True, None
+    error = None
     while pending:
-        done, pending = wait(pending, HEDGE_AFTER if extra else None, return_when=FIRST_COMPLETED)
-        if not done and extra:  # still slow: one backup try on the next model usually lands in the fast lane
-            extra = False
-            pending.add(_hedge.submit(gemini, parts, backup, json_mode))
+        done, pending = wait(pending, HEDGE_AFTER if backups else None, return_when=FIRST_COMPLETED)
+        if not done and backups:  # still slow: a try on the next model usually lands in the fast lane
+            pending.add(_hedge.submit(gemini, parts, backups.pop(0), json_mode))
             continue
         for f in done:
             if f.exception() is None:
@@ -305,7 +304,7 @@ def transcribe(audio):
     return clean_fillers(gemini([_audio_part(audio), {"text": with_words(TRANSCRIBE_PROMPT)}], AUDIO_MODELS))
 
 
-ASK_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-flash-lite-preview")  # distinct quota buckets; raced only if slow
+ASK_MODELS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")  # distinct quota buckets, fastest first (3.1 often takes 12-17 s); raced only if slow
 ROUTE_PROMPT = (
     "Today is {today}. In this recording the user asks a question out loud. Reply with JSON only: "
     '{{"q": the question as you heard it, cleaned up ("" if no question was asked), '
@@ -341,7 +340,10 @@ ROUTE_PROMPT = (
     "ريال مدريد = Real Madrid, Liverbool = Liverpool, Manshester = Manchester, Atletico or أتلتيكو = Atletico Madrid. "
     "Treat them exactly like the English names. If the user only says a name or topic with no question (e.g. just "
     "\"Barcelona\"), they want the latest about it: q \"<the name>\", with topics as for a question about it "
-    "(a football club: its league table)."
+    "(a football club: its league table). "
+    "If topics is [], also add \"answer\": your reply to the question, like a smart, friendly assistant: correct, "
+    "clear and short; a markdown table (at most 4 short columns) or '- ' bullets only where they help; no pictures "
+    "or source lines; never religious phrases like inshallah unless asked."
 )
 ANSWER_PROMPT = (
     "Today is {today}. Answer the user's question like a smart, friendly assistant: correct, clear and short.\n"
@@ -408,7 +410,8 @@ def ask(audio):
     answer.prefetch(panels)  # logos and headshots load while Gemini writes the answer
     if route.get("only_table") is True and panels:  # "PL standings": just the tables, no text (and no 2nd call)
         return q, "", panels
-    text = hedged([{"text": ANSWER_PROMPT.format(today=today, q=q, data=data or "(none needed)")}], ASK_MODELS)
+    text = (str(route.get("answer") or "").strip() if not route.get("topics") else "") or hedged(  # timeless: answered in the 1st call
+        [{"text": ANSWER_PROMPT.format(today=today, q=q, data=data or "(none needed)")}], ASK_MODELS)
     first, _, rest = text.partition("\n")  # the picture goes right under the first line, as the model used to put it
     extra = "".join(f"\n[source: {x}]" for x in sources) + "".join(f"\n[link: {t} | {u}]" for t, u in links)
     body = (text if not image else f"[image: {image}]\n{text}" if first.lstrip().startswith("|")  # never split a table

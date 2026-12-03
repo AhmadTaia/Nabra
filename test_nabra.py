@@ -232,6 +232,9 @@ assert early == [("img", "Arsenal F.C."), ("src", "Premier League"), ("src", "20
 assert asked["topics"] == ["pl"] and "1. Arsenal 29 pts" in prompts[-1]  # the answer is written from the live data
 nabra.gemini = lambda parts, models, json_mode=False: '{"q": "", "topics": []}'
 assert nabra.ask(np.zeros(RATE, np.float32)) == ("", "", [])  # nothing asked: no card
+prompts.clear()
+nabra.gemini = lambda parts, models, json_mode=False: prompts.append(json_mode) or '{"q": "What is pi?", "topics": [], "answer": "About 3.14."}'
+assert nabra.ask(np.zeros(RATE, np.float32))[1].startswith("About 3.14.") and prompts == [True]  # timeless: one call, no answer call
 import time as _t
 calls = []
 def slow_first(*a, **k):  # Gemini sitting on the first request: the hedged second one should win
