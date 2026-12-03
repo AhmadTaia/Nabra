@@ -56,10 +56,6 @@ def blocks(text):
         if line.startswith("[arabic:") and line.endswith("]"):  # an ayah (live.quran), drawn right-to-left
             out.append(("arabic", line[8:-1].strip()))
             continue
-        mark = re.fullmatch(r"\[ayahmark:\s*(\d{1,3})\]", line)
-        if mark:
-            out.append(("ayahmark", int(mark[1])))
-            continue
         if line.startswith("|"):  # markdown table row; the |---| divider row is dropped
             if not re.fullmatch(r"[|:\-\s]+", line):
                 cells = [re.sub(r"\*\*|`", "", c).strip() for c in line.strip("|").split("|")]
@@ -359,12 +355,12 @@ class Card:
                 y = self.scores_end = self._scores(*value[1:])
                 after = c.find_all()[-1]  # what follows moves when a refresh changes the list's height
                 top.after(SCORES_REFRESH_MS, self._refresh_scores)
-            elif kind == "arabic":  # right-aligned, in a Quran-friendly Arabic face
-                item = c.create_text(W - PAD, y, text=value, font=("Sakkal Majalla", 24), fill=TEXT, width=width,
-                                     anchor="ne", justify="right")
+            elif kind == "arabic":  # in a Quran-friendly Arabic face: ayahs right-aligned, a title or the
+                ayahs = "۝" in value  # Bismillah (no ayah sign) centred, as in a mushaf
+                item = c.create_text(W - PAD if ayahs else W / 2, y, text=value, font=("Sakkal Majalla", 24),
+                                     fill=TEXT, width=width, anchor="ne" if ayahs else "n",
+                                     justify="right" if ayahs else "center")
                 y = c.bbox(item)[3] + 14 * S
-            elif kind == "ayahmark":
-                y = self._ayah_mark(value, y)
             elif kind == "lyrics":
                 y = self._text("Lyrics", y, (SEMI, 10), MUTED) + 8 * S
                 y = self._text(value, y, (FONT, 13), TEXT) + 14 * S
@@ -491,24 +487,6 @@ class Card:
     def _text(self, text, y, font, fill, tags=()):
         item = self.c.create_text(PAD, y, text=text, font=font, fill=fill, width=W - 2 * PAD, anchor="nw", tags=tags)
         return self.c.bbox(item)[3]
-
-    def _ayah_mark(self, number, y):
-        """The mushaf's end-of-ayah sign, frosted: an eight-pointed star (two squares, one turned 45°) of
-        translucent white with a bright rim, a ring inside, and the ayah number in Arabic digits. Centred."""
-        d, k = int(64 * S), 3
-        big = Image.new("RGBA", (d * k, d * k))
-        draw, c0, r = ImageDraw.Draw(big), d * k / 2, d * k / 2 - 2 * k
-        for turn in (0, 45):
-            draw.regular_polygon((c0, c0, r), 4, rotation=turn, fill=(255, 255, 255, 170))
-        for turn in (0, 45):  # rims after both fills, so neither square's fill covers the other's edge
-            draw.regular_polygon((c0, c0, r), 4, rotation=turn, outline=(120, 124, 132, 170), width=k)
-        draw.ellipse((c0 - r * 0.62, c0 - r * 0.62, c0 + r * 0.62, c0 + r * 0.62), fill=(255, 255, 255, 120),
-                     outline=(120, 124, 132, 150), width=k)
-        self.photos.append(ImageTk.PhotoImage(big.resize((d, d), Image.LANCZOS), master=self.top))
-        self.c.create_image(W / 2, y + d / 2, image=self.photos[-1])
-        digits = str(number).translate(str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩"))
-        self.c.create_text(W / 2, y + d / 2, text=digits, font=("Sakkal Majalla", 17, "bold"), fill=TEXT)
-        return y + d + 14 * S
 
     def _scores(self, matches, matched):
         """Today's games as frosted rows (live first): competition and minute on top, crests, names and score in

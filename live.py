@@ -316,9 +316,9 @@ def find_ayah(heard, hint=None):
 
 def quran(ref, heard=""):
     """'12' (a whole surah) or '2:255' (an ayah) -> card text: a [song: ...] header with a play button for Sheikh
-    Maher Al-Muaiqly's recitation, then every ayah from the asked one (or the first) to the end of the surah: the
-    Arabic, a frosted ayah number and its meaning (Sahih International), to scroll through. The recited words,
-    when given, pick the ayah by matching the full text, not the guess."""
+    Maher Al-Muaiqly's recitation, then the surah from the asked ayah (or the first) to its end as one flowing
+    Arabic text, like a mushaf page, each ayah closed by its small end-of-ayah sign. The recited words, when
+    given, pick the ayah by matching the full text, not the guess."""
     surah_no, _, ayah_no = ref.partition(":")
     if ayah_no and heard:
         try:
@@ -331,15 +331,24 @@ def quran(ref, heard=""):
     surah_no, first = int(surah_no), int(ayah_no or 1)
     with ThreadPoolExecutor(1) as pool:
         play = pool.submit(recitation, surah_no, first)
-        arabic, english = _json(f"https://api.alquran.cloud/v1/surah/{surah_no}/editions/quran-uthmani,en.sahih"
-                                f"?offset={first - 1}&limit=300")["data"]  # the longest surah has 286 ayahs
+        arabic = _json(f"https://api.alquran.cloud/v1/surah/{surah_no}/quran-uthmani"
+                       f"?offset={first - 1}&limit=300")["data"]  # the longest surah has 286 ayahs
     where = f" · from Ayah {first}" if ayah_no else ""  # no Arabic name in this line: Tk lays a right-to-left
     # phrase inside an English line out word-reversed
     lines = [f"[song: Surah {arabic['englishName']}{where} | {arabic['englishNameTranslation']} · "
              f"{arabic['numberOfAyahs']} ayahs · {arabic['revelationType']} · recited by Maher Al-Muaiqly | https:// | "
              f"{play.result()}]"] + [f"[arabic: {arabic['name']}]"] * (not ayah_no)
-    for a, e in zip(arabic["ayahs"], english["ayahs"]):
-        lines += [f"[arabic: {a['text']}]", f"[ayahmark: {a['numberInSurah']}]", e["text"]]
+    digits = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+    texts = [a["text"].lstrip("﻿") for a in arabic["ayahs"]]
+    words = texts[0].split(" ")
+    # every ayah 1 here opens with the 4-word Bismillah (Al-Fatiha's is ayah 1 itself; At-Tawbah has none):
+    # it goes on its own centred line, as in a mushaf
+    if first == 1 and surah_no not in (1, 9) and len(words) > 4 and words[0].startswith("بِسْمِ"):
+        lines.append(f"[arabic: {' '.join(words[:4])}]")
+        texts[0] = " ".join(words[4:])
+    # U+06DD + Arabic digits: the font draws the ornate circle round the number, inline, the size of the text
+    lines.append("[arabic: " + " ".join(f"{t} ۝{str(a['numberInSurah']).translate(digits)}"
+                                        for t, a in zip(texts, arabic["ayahs"])) + "]")
     return "\n".join(lines)
 
 

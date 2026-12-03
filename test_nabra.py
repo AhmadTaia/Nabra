@@ -295,7 +295,7 @@ assert answer.blocks("[song: Tune | Band | https:// | https://music.youtube.com/
     ("song", ("Tune", "Band", "https://", "https://music.youtube.com/watch?v=x")), ("lyrics", "# la la\n[image: x]")]
 assert answer.blocks("[match: Barcelona | https://a/b.png | Celta | https:// | LALIGA | Today | 11:30 PM Qatar time]") == [
     ("match", ("Barcelona", "https://a/b.png", "Celta", "https://", "LALIGA", "Today", "11:30 PM Qatar time"))]
-assert answer.blocks("[ayahmark: 255]") == [("ayahmark", 255)]
+assert answer.blocks("[arabic: بِسْمِ ٱللَّهِ ۝١]") == [("arabic", "بِسْمِ ٱللَّهِ ۝١")]  # one flowing block, inline ayah signs
 # a recited ayah is placed by its words, not by the model's guess (here a wrong guess of 12:1 for Yusuf 12:4)
 _old_text, a, b = list(nabra.live._quran), nabra.live._plain("الر تلك آيات الكتاب المبين"), nabra.live._plain("إذ قال يوسف لأبيه يا أبت إني رأيت")
 nabra.live._quran[:] = [(12, 1, set(a), set(zip(a, a[1:]))), (12, 4, set(b), set(zip(b, b[1:])))]
