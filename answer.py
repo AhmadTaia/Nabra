@@ -630,7 +630,8 @@ class Card:
         if artist.strip():
             item = c.create_text(x, top, text=artist, font=(FONT, 12), fill=MUTED, width=width, anchor="nw")
             top = c.bbox(item)[3] + 14 * S
-        label = "▶  Play on YouTube Music" if "music.youtube.com" in play else "▶  Listen live"  # Al Jazeera
+        label = ("▶  Play on YouTube Music" if "music.youtube.com" in play else "▶  Play recitation" if ".mp3" in play
+                 else "▶  Listen live")  # Al Jazeera
         h = int(36 * S)
         bw = min(width, tkfont.Font(root=self.top, family=SEMI, size=10).measure(label) + int(32 * S))
         button = ("play",)

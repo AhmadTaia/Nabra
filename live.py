@@ -316,8 +316,9 @@ def find_ayah(heard, hint=None):
 
 def quran(ref, heard=""):
     """'12' (a whole surah) or '2:255' (an ayah) -> card text: a [song: ...] header with a play button for Sheikh
-    Mohammed Ayoub's recitation of the surah; for an ayah also the Arabic, a frosted ayah number and its meaning
-    (Sahih International). The recited words, when given, pick the ayah by matching the full text, not the guess."""
+    Maher Al-Muaiqly's recitation, then every ayah from the asked one (or the first) to the end of the surah: the
+    Arabic, a frosted ayah number and its meaning (Sahih International), to scroll through. The recited words,
+    when given, pick the ayah by matching the full text, not the guess."""
     surah_no, _, ayah_no = ref.partition(":")
     if ayah_no and heard:
         try:
@@ -327,19 +328,34 @@ def quran(ref, heard=""):
                 surah_no, ayah_no = map(str, found)
         except Exception as e:  # matching is a check; the guess still works without it
             print("quran match failed:", e)
-    if not ayah_no:
-        s = _json(f"https://api.alquran.cloud/v1/surah/{int(surah_no)}")["data"]
-        play = youtube_music(f"Sheikh Mohammed Ayoub Surah {s['englishName']}")
-        return (f"[song: Surah {s['englishName']} | {s['englishNameTranslation']} · {s['numberOfAyahs']} ayahs · "
-                f"{s['revelationType']} · recited by Mohammed Ayoub | https:// | {play}]\n[arabic: {s['name']}]")
-    arabic, english = _json(f"https://api.alquran.cloud/v1/ayah/{int(surah_no)}:{int(ayah_no)}"
-                            "/editions/quran-uthmani,en.sahih")["data"]
-    surah = arabic["surah"]
-    play = youtube_music(f"Sheikh Mohammed Ayoub Surah {surah['englishName']}")
-    head = (f"[song: Surah {surah['englishName']} · Ayah {arabic['numberInSurah']} | "
-            f"{surah['englishNameTranslation']} · recited by Mohammed Ayoub | https:// | {play}]")  # no Arabic name:
-    # Tk lays a right-to-left phrase inside an English line out word-reversed
-    return f"{head}\n[arabic: {arabic['text']}]\n[ayahmark: {arabic['numberInSurah']}]\n{english['text']}"
+    surah_no, first = int(surah_no), int(ayah_no or 1)
+    with ThreadPoolExecutor(1) as pool:
+        play = pool.submit(recitation, surah_no, first)
+        arabic, english = _json(f"https://api.alquran.cloud/v1/surah/{surah_no}/editions/quran-uthmani,en.sahih"
+                                f"?offset={first - 1}&limit=300")["data"]  # the longest surah has 286 ayahs
+    where = f" · from Ayah {first}" if ayah_no else ""  # no Arabic name in this line: Tk lays a right-to-left
+    # phrase inside an English line out word-reversed
+    lines = [f"[song: Surah {arabic['englishName']}{where} | {arabic['englishNameTranslation']} · "
+             f"{arabic['numberOfAyahs']} ayahs · {arabic['revelationType']} · recited by Maher Al-Muaiqly | https:// | "
+             f"{play.result()}]"] + [f"[arabic: {arabic['name']}]"] * (not ayah_no)
+    for a, e in zip(arabic["ayahs"], english["ayahs"]):
+        lines += [f"[arabic: {a['text']}]", f"[ayahmark: {a['numberInSurah']}]", e["text"]]
+    return "\n".join(lines)
+
+
+MAHER = "https://cdn.mp3quran.net/audio/maher-muaiqly/r3/"  # all 114 surahs, and mp3quran times every ayah (read 133)
+
+
+def recitation(surah, ayah=1):
+    """Sheikh Maher Al-Muaiqly's recitation of the surah, as an mp3 link that starts at the ayah (#t=seconds)."""
+    url = f"{MAHER}{surah:03}.mp3"
+    if ayah > 1:
+        try:
+            timing = _json(f"https://mp3quran.net/api/v3/ayat_timing?surah={surah}&read=133")
+            url += f"#t={next(t['start_time'] for t in timing if t['ayah'] == ayah) / 1000:.1f}"
+        except Exception as e:  # no timing: the surah from its start
+            print("ayah timing failed:", e)
+    return url
 
 
 def song(query):
