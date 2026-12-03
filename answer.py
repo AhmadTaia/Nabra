@@ -285,25 +285,29 @@ def _card_assets():
 
 
 def _bead(size, lit):
-    """The scroll thumb: a slim glass bead (3 px wide), lit from the left and above, with a soft shadow under it."""
-    k, w = 4, max(3, int(3 * S))
-    W4, H4, pad = (w + 4) * k, (size + 4) * k, 2 * k
-    out = Image.new("RGBA", (W4, H4), (0, 0, 0, 0))
+    """The scroll thumb: a short, wide, glossy cream bead, round like a pearl capsule: lit across its width, a bright
+    gloss streak near the top-left, a thin warm rim so it shows on the white glass, and a soft shadow under it."""
+    k, w = 4, max(6, int(6 * S))
+    bw, bh = w * k, size * k
+    W4, H4, pad = bw + 6 * k, bh + 6 * k, 3 * k
     shadow = Image.new("L", (W4, H4))
-    ImageDraw.Draw(shadow).rounded_rectangle((pad, pad + k, pad + w * k, pad + size * k + k), w * k // 2, fill=90)
-    out.putalpha(shadow.filter(ImageFilter.GaussianBlur(k)))
+    ImageDraw.Draw(shadow).rounded_rectangle((pad, pad + 2 * k, pad + bw, pad + bh + 2 * k), bw // 2, fill=95)
+    out = Image.new("RGBA", (W4, H4))
+    out.putalpha(shadow.filter(ImageFilter.GaussianBlur(1.5 * k)))
+    x, y = np.linspace(-1, 1, bw)[None, :], np.linspace(0, 1, bh)[:, None]
+    light = np.sqrt(np.clip(1 - x * x, 0, 1)) * (1 - 0.12 * y)  # round across, a touch darker toward the bottom
+    lo, hi = np.array([204, 194, 170]), np.array([255, 252, 243])  # warm cream edge -> near-white crown
+    rgb = lo + (hi - lo) * light[..., None]
+    gloss = np.exp(-((x + 0.35) / 0.2) ** 2) * np.exp(-((y - 0.22) / 0.28) ** 2)  # the shine, upper left
+    rgb = rgb + (255 - rgb) * (0.9 * gloss)[..., None]
     body = Image.new("L", (W4, H4))
-    ImageDraw.Draw(body).rounded_rectangle((pad, pad, pad + w * k - 1, pad + size * k - 1), w * k // 2, fill=255)
-    across = Image.linear_gradient("L").rotate(90).resize((w * k, size * k))  # left bright, right darker: round
-    down = Image.linear_gradient("L").resize((w * k, size * k))  # a little brighter at the top
-    shade = ImageChops.add(ImageChops.invert(across).point(lambda v: 40 + v * 70 // 255), Image.new("L", across.size), 1)  # graphite
-    shade = ImageChops.subtract(shade, down.point(lambda v: v * 20 // 255))
-    glass = Image.merge("RGBA", (shade, shade, shade.point(lambda v: min(255, v + 6)),
-                                 Image.new("L", shade.size, 230 if lit else 150)))
-    layer = Image.new("RGBA", (W4, H4), (0, 0, 0, 0))
-    layer.paste(glass, (pad, pad))
-    layer.putalpha(ImageChops.multiply(layer.getchannel("A"), body))
-    out = Image.alpha_composite(Image.merge("RGBA", (*Image.new("RGB", (W4, H4)).split(), out.getchannel("A"))), layer)
+    ImageDraw.Draw(body).rounded_rectangle((pad, pad, pad + bw - 1, pad + bh - 1), bw // 2, fill=255 if lit else 225)
+    rim = Image.new("L", (W4, H4))
+    ImageDraw.Draw(rim).rounded_rectangle((pad, pad, pad + bw - 1, pad + bh - 1), bw // 2, outline=150, width=k)
+    face = Image.new("RGB", (W4, H4))
+    face.paste(Image.fromarray(rgb.astype(np.uint8)), (pad, pad))
+    face = Image.composite(Image.new("RGB", (W4, H4), (168, 156, 130)), face, rim)
+    out = Image.alpha_composite(out, Image.merge("RGBA", (*face.split(), body)))
     return out.resize((W4 // k, H4 // k), Image.LANCZOS)
 
 
@@ -926,7 +930,7 @@ class Card:
         if not room:
             return self.c.itemconfigure(self.thumb, state="hidden")
         track = H - 2 * int(20 * S)
-        size = int(min(max(28 * S, track * H / self.bottom), 64 * S))  # a short bead, not a long bar
+        size = int(min(max(18 * S, track * H / self.bottom), 34 * S))  # a short bead, not a long bar
         key = (size, lit)
         if key not in self.thumbs:
             self.thumbs[key] = ImageTk.PhotoImage(_bead(size, lit), master=self.top)
