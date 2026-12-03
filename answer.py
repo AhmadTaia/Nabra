@@ -318,6 +318,7 @@ class Card:
         x, y = (root.winfo_screenwidth() - W) // 2, (root.winfo_screenheight() - H) // 2
         glass, self.raw = reuse or _glass(x, y)
         self.reuse, self.stream_item = (glass, self.raw), None
+        self.full, self.shown, self.typing = "", 0, False  # the streamed answer and how much of it is typed out
         self.photos = [ImageTk.PhotoImage(glass, master=root)]  # keep references: Tk drops images that are collected
         self.top = self._win = top = tk.Toplevel(root)
         top.overrideredirect(True)
@@ -793,11 +794,29 @@ class Card:
     def stream(self, text):
         """Show the answer so far: headings, paragraphs and bullets as plain lines (tables, pictures and sources
         arrive with the finished card a moment later)."""
-        lines = [v for k, v in blocks(text) if k in ("h", "p", "li")]
-        self.c.itemconfigure(self.stream_item, text="\n\n".join(lines) or "…", fill=TEXT if lines else MUTED)
+        self.full = "\n\n".join(v for k, v in blocks(text) if k in ("h", "p", "li"))
+        if not self.typing:
+            self.typing = True
+            effects.fine_timer(True)
+            self._type()
+
+    def _type(self):
+        """Reveal the streamed text a few letters per frame (~60 fps) instead of in jumps; the bigger the backlog,
+        the faster it goes, so it never falls far behind Gemini."""
+        if not self.top:
+            effects.fine_timer(False)
+            return
+        backlog = len(self.full) - self.shown
+        if backlog <= 0:
+            self.typing = False
+            effects.fine_timer(False)
+            return
+        self.shown += max(2, backlog // 12)
+        self.c.itemconfigure(self.stream_item, text=self.full[:self.shown], fill=TEXT)
         self.bottom = self.c.bbox(self.stream_item)[3] + self.offset + PAD
         self.c.configure(scrollregion=(0, 0, W, max(H, self.bottom)))
         self._edges()
+        self.top.after(16, self._type)
 
     def _scroll(self, units):
         """Move the target by units of 24 px, then glide there (eased by time, ~60+ fps) instead of jumping."""
@@ -872,12 +891,12 @@ class Card:
 def _ui():
     root = tk.Tk()
     root.withdraw()
-    card = None
+    card, held = None, []  # held: the finished card, waiting for the streamed words to finish typing out
 
     def poll():
         nonlocal card
-        while not _jobs.empty():
-            job = _jobs.get()
+        while held or not _jobs.empty():
+            job = held.pop() if held else _jobs.get()
             streaming = bool(card and card.stream_item)
             if job[0] == "text":
                 if streaming and card.top:
@@ -891,6 +910,9 @@ def _ui():
                 if not card.top:  # the streamed card was closed by the user: don't pop the answer back up
                     card = None
                     continue
+                if card.typing:
+                    held.append(job)
+                    break
                 new = Card(root, *job[1:], reuse=card.reuse)  # same glass, drawn over the old one: no flash
                 card.close(animate=False)
                 card = new
