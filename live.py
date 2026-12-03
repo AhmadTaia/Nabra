@@ -6,6 +6,8 @@ Each fetcher returns (text for the model, [(title, url) links the user can open 
 import datetime, html as html_lib, json, re, threading, unicodedata, urllib.parse, urllib.request, xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 
+import config
+
 LEAGUES = {"pl": ("eng.1", "Premier League"), "laliga": ("esp.1", "La Liga"), "bundesliga": ("ger.1", "Bundesliga"),
            "seriea": ("ita.1", "Serie A"), "ligue1": ("fra.1", "Ligue 1")}
 WMO = ("0 clear, 1-3 partly cloudy to overcast, 45/48 fog, 51-57 drizzle, 61-67 rain, 71-77 snow, 80-82 showers, "
@@ -337,7 +339,7 @@ def quran(ref, heard=""):
     # phrase inside an English line out word-reversed
     lines = [f"[song: Surah {arabic['englishName']}{where} | {arabic['englishNameTranslation']} · "
              f"{arabic['numberOfAyahs']} ayahs · {arabic['revelationType']} · recited by Maher Al-Muaiqly | https:// | "
-             f"{play.result()}]"] + [f"[arabic: {arabic['name']}]"] * (not ayah_no)
+             f"{play.result()} {music_link('Maher Al Muaiqly Surah ' + arabic['englishName'], find=False)}]"] + [f"[arabic: {arabic['name']}]"] * (not ayah_no)
     digits = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
     texts = [a["text"].lstrip("﻿") for a in arabic["ayahs"]]
     words = texts[0].split(" ")
@@ -367,6 +369,19 @@ def recitation(surah, ayah=1):
     return url
 
 
+MUSIC_APPS = {"spotify": "https://open.spotify.com/search/{}", "apple": "https://music.apple.com/search?term={}",
+              "youtube": "https://music.youtube.com/search?q={}"}
+
+
+def music_link(query, find=True):
+    """Link for query in the music app chosen in settings: on YouTube Music the top result itself (find), else a
+    search there (Spotify and Apple Music have no lookup without signing the app in)."""
+    app = config.load().get("music_app", "youtube")
+    if app == "youtube" and find:
+        return youtube_music(query)
+    return MUSIC_APPS.get(app, MUSIC_APPS["youtube"]).format(urllib.parse.quote(query))
+
+
 def song(query):
     """Song the user sang or played -> card text: a [song: title | artist | cover | play url] line, then [lyrics]
     and the lyrics. iTunes (names, cover), lrclib (lyrics) and a YouTube search (video for the play button), at once."""
@@ -379,7 +394,7 @@ def song(query):
         return next((h["plainLyrics"] for h in hits if h.get("plainLyrics")), "")
 
     with ThreadPoolExecutor(3) as pool:
-        meta, words, play = pool.submit(itunes), pool.submit(lyrics), pool.submit(youtube_music, query)
+        meta, words, play = pool.submit(itunes), pool.submit(lyrics), pool.submit(music_link, query)
     try:
         m = meta.result()
         title, artist, cover = m["trackName"], m["artistName"], m["artworkUrl100"].replace("100x100", "600x600")

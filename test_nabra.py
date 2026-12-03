@@ -293,6 +293,15 @@ assert answer.blocks("## Facts\n\n- **Tall** tower\n[image: Eiffel Tower]\nIt is
 # song card: the header line, then lyrics kept whole (a lyric that looks like markdown is not parsed)
 assert answer.blocks("[song: Tune | Band | https:// | https://music.youtube.com/watch?v=x]\n[lyrics]\n# la la\n[image: x]") == [
     ("song", ("Tune", "Band", "https://", "https://music.youtube.com/watch?v=x")), ("lyrics", "# la la\n[image: x]")]
+# a recitation: its mp3 and the chosen music app's link, two buttons
+assert answer.blocks("[song: Surah X | Y | https:// | https://a/1.mp3 https://open.spotify.com/search/x]")[0][1][3] == \
+    "https://a/1.mp3 https://open.spotify.com/search/x"
+old_load = nabra.live.config.load
+for app, start in (("spotify", "https://open.spotify.com/search/Maher%20Surah"), ("apple", "https://music.apple.com/search?term="),
+                   ("youtube", "https://music.youtube.com/search?q=")):
+    nabra.live.config.load = lambda app=app: {"music_app": app}
+    assert nabra.live.music_link("Maher Surah", find=False).startswith(start), app
+nabra.live.config.load = old_load
 assert answer.blocks("[match: Barcelona | https://a/b.png | Celta | https:// | LALIGA | Today | 11:30 PM Qatar time]") == [
     ("match", ("Barcelona", "https://a/b.png", "Celta", "https://", "LALIGA", "Today", "11:30 PM Qatar time"))]
 assert answer.blocks("[arabic: بِسْمِ ٱللَّهِ ۝١]") == [("arabic", "بِسْمِ ٱللَّهِ ۝١")]  # one flowing block, inline ayah signs

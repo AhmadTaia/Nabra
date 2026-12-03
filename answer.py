@@ -28,7 +28,7 @@ SUPERSCRIPT_DIGITS = "⁰¹²³⁴⁵⁶⁷⁸⁹"
 SUPERSCRIPT = str.maketrans("0123456789", SUPERSCRIPT_DIGITS)  # citations [3] are drawn as ³
 IMAGE_LINE = re.compile(r"^\[image:\s*(.+?)\]$", re.IGNORECASE)
 SOURCE_LINE = re.compile(r"^\[source:\s*(.+?)\]$", re.IGNORECASE)  # resolved to a real page by source()
-SONG_LINE = re.compile(r"^\[song:\s*(.+?)\s*\|\s*(.*?)\s*\|\s*(https://\S*)\s*\|\s*(https://\S+)\]$")  # live.song
+SONG_LINE = re.compile(r"^\[song:\s*(.+?)\s*\|\s*(.*?)\s*\|\s*(https://\S*)\s*\|\s*(https://\S+(?:\s+https://\S+)*)\]$")  # live.song
 LINK_LINE = re.compile(r"^\[link:\s*(.+?)\s*\|\s*(https://\S+)\]$")  # pages the live data came from (nabra.ask)
 _jobs = queue.Queue()
 SCORES_REFRESH_MS = 30_000  # live scores on an open card update this often
@@ -407,7 +407,7 @@ class Card:
                             trial = word
                         line = trial
                     for text in lines + [line]:
-                        self.lines.append(c.create_text(W - PAD, y, text=text, font=font, fill=TEXT, anchor="ne",
+                        self.lines.append(c.create_text(W / 2, y, text=text, font=font, fill=TEXT, anchor="n",
                                                         tags=("line",)))
                         self.line_ys.append(y)
                         y += font.metrics("linespace")
@@ -669,16 +669,21 @@ class Card:
         if artist.strip():
             item = c.create_text(x, top, text=artist, font=(FONT, 12), fill=MUTED, width=width, anchor="nw")
             top = c.bbox(item)[3] + 14 * S
-        label = ("▶  Play on YouTube Music" if "music.youtube.com" in play else "▶  Play recitation" if ".mp3" in play
-                 else "▶  Listen live")  # Al Jazeera
-        h = int(36 * S)
-        bw = min(width, tkfont.Font(root=self.top, family=SEMI, size=10).measure(label) + int(32 * S))
-        button = ("play",)
-        c.create_image(x, top, image=self._glass_pill(bw, h, 78, h // 2), anchor="nw", tags=button)
-        c.create_text(x + bw / 2, top + h / 2, text=label, font=(SEMI, 10), fill=TEXT, tags=button)
-        c.tag_bind("play", "<Button-1>", lambda e: self._open(play))
-        c.tag_bind("play", "<Enter>", lambda e: c.config(cursor="hand2"))
-        c.tag_bind("play", "<Leave>", lambda e: c.config(cursor=""))
+        h, bx = int(36 * S), x
+        for i, url in enumerate(play.split()):  # a recitation also gets a button for the music app picked in settings
+            label = ("▶  Play on YouTube Music" if "music.youtube.com" in url else "▶  Play on Spotify" if "spotify.com"
+                     in url else "▶  Play on Apple Music" if "music.apple.com" in url else "▶  Play recitation"
+                     if ".mp3" in url else "▶  Listen live")  # Al Jazeera
+            bw = min(width, tkfont.Font(root=self.top, family=SEMI, size=10).measure(label) + int(32 * S))
+            if bx > x and bx + bw > W - PAD:  # no room beside the last one: next row
+                bx, top = x, top + h + 10 * S
+            button = (f"play{i}",)
+            c.create_image(bx, top, image=self._glass_pill(bw, h, 78, h // 2), anchor="nw", tags=button)
+            c.create_text(bx + bw / 2, top + h / 2, text=label, font=(SEMI, 10), fill=TEXT, tags=button)
+            c.tag_bind(button, "<Button-1>", lambda e, u=url: self._open(u))
+            c.tag_bind(button, "<Enter>", lambda e: c.config(cursor="hand2"))
+            c.tag_bind(button, "<Leave>", lambda e: c.config(cursor=""))
+            bx += bw + 10 * S
         return max(y + (side if cover else 0), top + h) + 20 * S
 
     def _table(self, rows, y):
@@ -977,7 +982,7 @@ class Card:
             reach = 120 * S
             for i in range(bisect.bisect_left(self.line_ys, min(self.offset, self.offset - step) - reach),
                            bisect.bisect_right(self.line_ys, max(self.offset, self.offset - step) + H + reach)):
-                self.c.coords(self.lines[i], W - PAD, self.line_ys[i] - self.offset)
+                self.c.coords(self.lines[i], W / 2, self.line_ys[i] - self.offset)
         speed = min(1.0, abs(step) / max(dt, 1e-3) / 1800)
         self.stretch = 0.0 if speed == 0 and self.stretch < 0.02 else ease(self.stretch, speed, 14 if speed > self.stretch else 6)
         self._edges()

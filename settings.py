@@ -41,7 +41,8 @@ ESC, BACKSPACE = 1, 14  # Esc cancels a key pick; Backspace is Nabra's "erase la
 KEY_NAMES = {110: "Copilot", 93: "Menu"}  # nicer than keyboard's names for these two
 ENV_KEY = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
 KEY_PAGE = "https://aistudio.google.com/apikey"
-TABS = (("start", "Get started"), ("keys", "Shortcuts"), ("look", "Look & sound"), ("notes", "Notes"))
+TABS = (("start", "Get started"), ("keys", "Shortcuts"), ("look", "Look & sound"), ("notes", "Notes"),
+        ("music", "Music"))
 MODES = (("dictate", "Dictate", "Hold the key, talk, let go. Your words are typed where the cursor is."),
          ("notes", "Notetaker", "Press once to record your mic and PC sound, again to save it as a note."),
          ("ask", "AI helper", "Hold its key, ask a question out loud, get an answer card."))
@@ -57,6 +58,10 @@ SOUND_ICONS = {"classic": 0xEA8F, "soft": 0xE993, "chime": 0xEC4F, "off": 0xE74F
 RADIUS = 28                                # card corners
 SOUNDS = (("classic", "Classic"), ("soft", "Soft"), ("chime", "Chime"), ("off", "Off"))
 TARGETS = (("obsidian", "Obsidian"), ("folder", "Folder"), ("notion", "Notion"))
+MUSIC_APPS = (("spotify", "Spotify"), ("apple", "Apple Music"), ("youtube", "YouTube Music"))
+SIGN_IN = {"spotify": "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F",
+           "apple": "https://music.apple.com/",  # its Sign In button is top right: Apple has no direct sign-in link
+           "youtube": "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F"}
 STEPS = ((170, "Open Google AI Studio", "Sign in with any Google account."),
          (226, "Click “Create API key”", "Pick any project, or let it make one for you. It's free."),
          (282, "Copy the key and paste it below", "It starts with AIza. It is saved only on this PC."),
@@ -406,6 +411,7 @@ class Settings:
         self.build_keys()
         self.build_look()
         self.build_notes()
+        self.build_music()
         top.bind("<Escape>", lambda e: self.close() if not self.listening else None)
         top.bind("<Return>", lambda e: self.save())
         self.show(self.tab)
@@ -502,6 +508,16 @@ class Settings:
                           font=(self.font, 9), fill=LINK, width=px(R - L), notion=True)
         self.hit(t, (L, 432, R, 492), lambda: self.cfg["notes_to"] == "notion" and
                  webbrowser.open("https://www.notion.so/my-integrations"), guide)
+
+    def build_music(self):
+        t = "music"
+        self.text(t, L, 118, spaced("Play songs and Quran in"), font=(self.med, 8), fill=FAINT)
+        for (value, title), b in zip(MUSIC_APPS, segments(140, 174, len(MUSIC_APPS))):
+            self.text(t, (b[0] + b[2]) / 2, 157, title, font=(self.med, 10), anchor="center")
+            self.hit(t, b, lambda v=value: self.set_music(v))
+        self.text(t, L, 190, "Every song and Quran card gets a button that opens it there. Picking an app opens its "
+                             "sign-in page in your browser, so you're signed in when you press play.",
+                  font=(self.font, 9), fill=FAINT, width=px(R - L))
 
     # ---- building blocks ----
     def text(self, tab, x, y, text, notion=False, **kw):
@@ -650,6 +666,9 @@ class Settings:
         elif self.tab == "notes":
             for (value, _), b in zip(TARGETS, segments(140, 174, len(TARGETS))):
                 button(b, self.cfg["notes_to"] == value)
+        elif self.tab == "music":
+            for (value, _), b in zip(MUSIC_APPS, segments(140, 174, len(MUSIC_APPS))):
+                button(b, self.cfg["music_app"] == value)
         dx, fade = self.tab_offset()
         if fade < 1:
             layer = layer.transform(layer.size, Image.AFFINE, (1, 0, -px(dx), 0, 1, 0))
@@ -938,6 +957,12 @@ class Settings:
         self.cfg["sound"] = name
         self.show()
         threading.Thread(target=config.play, args=(name, "notes_on"), daemon=True).start()
+
+    def set_music(self, value):
+        if value != self.cfg["music_app"]:
+            webbrowser.open(SIGN_IN[value])
+        self.cfg["music_app"] = value
+        self.show()
 
     def set_target(self, value):
         self.cfg["notes_to"] = value
