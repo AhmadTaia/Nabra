@@ -2,7 +2,7 @@
 
 The glass is a blurred, tinted snapshot of the screen behind it, taken the moment it opens.
 """
-import ctypes, math, os, queue, re, time, threading, urllib.parse, webbrowser
+import bisect, ctypes, math, os, queue, re, time, threading, urllib.parse, webbrowser
 import tkinter as tk
 import tkinter.font as tkfont
 from concurrent.futures import ThreadPoolExecutor
@@ -284,7 +284,7 @@ def _card_assets():
     return _CARD_MASK, _LOGO
 
 
-def _rail(length, fade):
+def _rail(length):
     """The orb's track: a hairline groove in the glass (a soft grey line with a white highlight beside it, so it
     shows on the white card), fading out at both ends."""
     w = max(4, int(4 * S))
@@ -295,20 +295,53 @@ def _rail(length, fade):
     rgb = np.zeros((length, w, 3))
     rgb[:, w // 2 - 1] = (128, 132, 140)
     rgb[:, w // 2] = 255
-    return Image.fromarray(np.dstack([rgb, alpha * ends * fade]).astype(np.uint8), "RGBA")
+    return Image.fromarray(np.dstack([rgb, alpha * ends]).astype(np.uint8), "RGBA")
 
 
-def _orb(turn, fade):
-    """The scroll thumb: a small Nabra orb, turned (it rolls down the rail), with a soft shadow under it."""
-    d, k = int(19 * S), 4
-    logo = _card_assets()[1].resize((d * k, d * k), Image.LANCZOS).rotate(turn, Image.BICUBIC)
-    out = Image.new("RGBA", ((d + 6) * k, (d + 6) * k))
-    shadow = Image.new("L", out.size)
-    ImageDraw.Draw(shadow).ellipse((3 * k, 4 * k, (d + 3) * k, (d + 4) * k), fill=90)
+def _bead_art(size):
+    """The scroll thumb, drawn once: a capsule of frosted white glass: lit across its width, a bright gloss streak near
+    the top-left, a thin cool rim so it shows on the white card, a little see-through, and a soft shadow under it."""
+    k, w = 4, max(6, int(6 * S))
+    bw, bh = w * k, size * k
+    W4, H4, pad = bw + 6 * k, bh + 6 * k, 3 * k
+    shadow = Image.new("L", (W4, H4))
+    ImageDraw.Draw(shadow).rounded_rectangle((pad, pad + 2 * k, pad + bw, pad + bh + 2 * k), bw // 2, fill=95)
+    out = Image.new("RGBA", (W4, H4))
     out.putalpha(shadow.filter(ImageFilter.GaussianBlur(1.5 * k)))
-    out.alpha_composite(logo, (3 * k, 3 * k))
-    out = out.resize((d + 6, d + 6), Image.LANCZOS)
-    out.putalpha(out.getchannel("A").point(lambda v: int(v * fade)))
+    x, y = np.linspace(-1, 1, bw)[None, :], np.linspace(0, 1, bh)[:, None]
+    light = np.sqrt(np.clip(1 - x * x, 0, 1)) * (1 - 0.12 * y)  # round across, a touch darker toward the bottom
+    lo, hi = np.array([214, 217, 223]), np.array([255, 255, 255])  # cool frosted edge -> pure white crown
+    rgb = lo + (hi - lo) * light[..., None]
+    gloss = np.exp(-((x + 0.35) / 0.2) ** 2) * np.exp(-((y - 0.22) / 0.28) ** 2)  # the shine, upper left
+    rgb = rgb + (255 - rgb) * (0.9 * gloss)[..., None]
+    body = Image.new("L", (W4, H4))
+    ImageDraw.Draw(body).rounded_rectangle((pad, pad, pad + bw - 1, pad + bh - 1), bw // 2, fill=235)  # frosted: the glass shows through a little
+    rim = Image.new("L", (W4, H4))
+    ImageDraw.Draw(rim).rounded_rectangle((pad, pad, pad + bw - 1, pad + bh - 1), bw // 2, outline=150, width=k)
+    face = Image.new("RGB", (W4, H4))
+    face.paste(Image.fromarray(rgb.astype(np.uint8)), (pad, pad))
+    face = Image.composite(Image.new("RGB", (W4, H4), (160, 164, 172)), face, rim)
+    out = Image.alpha_composite(out, Image.merge("RGBA", (*face.split(), body)))
+    return out.resize((W4 // k, H4 // k), Image.LANCZOS)
+
+
+_BEAD = None
+
+
+def _bead(size):
+    """The capsule at any length, cut from one drawing: its top cap, the middle stretched, its bottom cap (drawing
+    it afresh took ~30 ms, too slow for a thumb that stretches every frame)."""
+    global _BEAD
+    if _BEAD is None:
+        _BEAD = _bead_art(int(40 * S))
+    w, h = _BEAD.size
+    cap = min(w, h // 2)  # each cap about as tall as the capsule is wide (with its shadow)
+    full = max(size + h - int(40 * S), 2 * cap)
+    out = Image.new("RGBA", (w, full))
+    out.paste(_BEAD.crop((0, 0, w, cap)), (0, 0))
+    if full > 2 * cap:
+        out.paste(_BEAD.crop((0, h // 2, w, h // 2 + 1)).resize((w, full - 2 * cap)), (0, cap))
+    out.paste(_BEAD.crop((0, h - cap, w, h)), (0, full - cap))
     return out
 
 
@@ -343,6 +376,7 @@ class Card:
         c.pack()
         # these stay put while the text scrolls under them: (item, x, y in the window)
         self.fixed = [(c.create_image(0, 0, image=self.photos[0], anchor="nw"), 0, 0)]
+        self.lines, self.line_ys = [], []  # ayah lines, by their unscrolled y: only the ones in view are moved
         close = c.create_text(W - PAD, PAD, text="✕", fill=TEXT, font=("Segoe UI Variable Text", 13), anchor="ne")
         c.tag_bind(close, "<Button-1>", lambda e: self.close())
         y, width, sources, self.keep = PAD + 34 * S, W - 2 * PAD, False, False
@@ -362,10 +396,26 @@ class Card:
                 top.after(SCORES_REFRESH_MS, self._refresh_scores)
             elif kind == "arabic":  # in a Quran-friendly Arabic face: ayahs right-aligned, a title or the
                 ayahs = "۝" in value  # Bismillah (no ayah sign) centred, as in a mushaf
-                item = c.create_text(W - PAD if ayahs else W / 2, y, text=value, font=("Sakkal Majalla", 24),
-                                     fill=TEXT, width=width, anchor="ne" if ayahs else "n",
-                                     justify="right" if ayahs else "center")
-                y = c.bbox(item)[3] + 14 * S
+                if ayahs:  # wrapped here, one item per line: Tk redraws a whole text item on every scroll frame,
+                    # and a surah as one item took ~200 ms a frame to reshape
+                    font = tkfont.Font(root=top, family="Sakkal Majalla", size=24)
+                    line, lines = "", []
+                    for word in value.replace(" ۝", " ۝").split(" "):  # each ayah sign stays with its ayah
+                        trial = f"{line} {word}" if line else word
+                        if line and font.measure(trial) > width:
+                            lines.append(line)
+                            trial = word
+                        line = trial
+                    for text in lines + [line]:
+                        self.lines.append(c.create_text(W - PAD, y, text=text, font=font, fill=TEXT, anchor="ne",
+                                                        tags=("line",)))
+                        self.line_ys.append(y)
+                        y += font.metrics("linespace")
+                    y += 14 * S
+                else:
+                    item = c.create_text(W / 2, y, text=value, font=("Sakkal Majalla", 24), fill=TEXT, width=width,
+                                         anchor="n", justify="center")
+                    y = c.bbox(item)[3] + 14 * S
             elif kind == "lyrics":
                 y = self._text("Lyrics", y, (SEMI, 10), MUTED) + 8 * S
                 y = self._text(value, y, (FONT, 13), TEXT) + 14 * S
@@ -407,11 +457,9 @@ class Card:
         # text melts into the glass at the edges instead of being cut off (the top one also clears the ✕). Each fade
         # is only as strong as the content running under it (one of 9 levels per frame), so nothing is dimmed at rest
         self.fade_h, self.fade_levels, self.fade_items = {True: int(66 * S), False: int(48 * S)}, {}, {}
-        self.fade_deep = {}  # frosted depth: taller, milkier bands while scrolling, deeper the faster it goes
 
-        def band(top_edge, h, milk=0.0):
+        def band(top_edge, h):
             strip = glass.crop((0, 0, W, h) if top_edge else (0, H - h, W, H)).convert("RGB")
-            strip = Image.blend(strip, Image.new("RGB", strip.size, (255, 255, 255)), milk)
             g = Image.linear_gradient("L").resize((W, h))  # 0 at the top of the strip, 255 at its bottom
             lo, hi = (0.35, 1.0) if top_edge else (0.0, 0.75)  # solid glass by the edge (and behind the ✕)
             ramp = g.point(lambda v, lo=lo, hi=hi: int(255 * (lambda x: x * x * (3 - 2 * x))(  # smoothstep ramp
@@ -426,16 +474,10 @@ class Card:
                                   anchor="nw" if top_edge else "sw", tags=("fade",))  # bottom bands grow upward
             self.fade_items[top_edge] = item
             self.fixed.append((item, 0, 0 if top_edge else H))
-        def deep_bands():  # made once the card is open (they took ~0.6 s), long before anyone scrolls fast
-            if self.top:
-                self.fade_deep = {e: [ImageTk.PhotoImage(Image.merge("RGBA", (*strip.split(), ramp)), master=root)
-                                      for strip, ramp in (band(e, int(fh * (1 + 0.45 * d)), 0.07 * d) for d in range(1, 5))]
-                                  for e, fh in self.fade_h.items()}
-        top.after(900, deep_bands)
-        # depth: the frost while moving; glow: the orb rail's fade-in; moved: when the content last moved
-        self.depth, self.glow, self.moved, self.rail_art, self.orb_art = 0.0, 0.0, 0.0, {}, {}
-        self.rail = c.create_image(W - int(17 * S), 0, anchor="n", state="hidden", tags=("fade",))
-        self.thumb = c.create_image(W - int(17 * S), 0, anchor="center", state="hidden", tags=("fade",))
+        # over: how far the content is pulled past an end (rubber band); stretch: the capsule lengthening with speed
+        self.over, self.stretch, self.rail_art, self.beads = 0.0, 0.0, None, {}
+        self.rail = c.create_image(W - int(14 * S), 0, anchor="n", state="hidden", tags=("fade",))
+        self.thumb = c.create_image(W - int(14 * S), 0, anchor="n", state="hidden", tags=("fade",))
         self.fixed.append((close, W - PAD, PAD))
         self.close_item, self.bottom = close, y + PAD
         c.tag_raise("fade")
@@ -902,9 +944,13 @@ class Card:
         self.top.after(16, self._type)
 
     def _scroll(self, units):
-        """Move the target by units of 24 px, then glide there (eased by time, ~60+ fps) instead of jumping."""
-        self.target = min(max(self.target + units * 24 * S, 0), max(0, self.bottom - H))
-        if not self.gliding and abs(self.target - self.pos) >= 0.5:
+        """Move the target by units of 24 px, then glide there (eased by time, ~60+ fps) instead of jumping. Past an
+        end the content gives a little, like a rubber band, and springs back."""
+        room, raw = max(0, self.bottom - H), self.target + units * 24 * S
+        self.target = min(max(raw, 0), room)
+        if raw != self.target:  # pushing past an end: give, but less the further it goes
+            self.over = max(-40 * S, min(40 * S, self.over + (raw - self.target) * 0.35))
+        if not self.gliding and (abs(self.target - self.pos) >= 0.5 or abs(self.over) >= 0.5):
             self.gliding, self.glide_t = True, time.perf_counter()
             effects.fine_timer(True)
             self._glide()
@@ -915,60 +961,53 @@ class Card:
             return effects.fine_timer(False)
         now = time.perf_counter()
         dt, self.glide_t = min(now - self.glide_t, 0.05), now
-        gap = self.target - self.pos
-        if abs(gap) < 0.5:
-            self.pos = self.target
-        else:
-            self.pos += gap * (1 - math.exp(-dt * 16))  # the same ease-out whatever the frame rate
-        step = round(self.pos) - self.offset
+        ease = lambda cur, goal, rate: cur + (goal - cur) * (1 - math.exp(-dt * rate))  # same feel at any frame rate
+        self.pos = self.target if abs(self.target - self.pos) < 0.5 else ease(self.pos, self.target, 16)
+        self.over = 0.0 if abs(self.over) < 0.5 else ease(self.over, 0.0, 9)  # the spring back
+        step = round(self.pos + self.over) - self.offset
         if step:
             # move the content items, not the view: scrolling the view makes Windows shift the whole picture, glass
             # too, before the glass is put back, so the text seemed to sink into the card
-            self.c.move("all", 0, -step)
+            self.c.move("!line", 0, -step)
             for item, x, y in self.fixed:
                 self.c.coords(item, x, y)
             self.offset += step
-            self.moved = now
-        ease = lambda cur, goal, rate: cur + (goal - cur) * (1 - math.exp(-dt * rate))
-        speed = min(1.0, abs(step) / max(dt, 1e-3) / 1400)  # 1400 px/s and up: the deepest frost
-        self.depth = ease(self.depth, speed, 10 if speed > self.depth else 4)  # sinks fast, clears slowly
-        shown = now - self.moved < 0.7  # the orb rail stays a moment after the last move, then fades
-        self.glow = ease(self.glow, 1.0 if shown else 0.0, 12 if shown else 5)
+            # Tk lays a text item out again whenever it moves, which for a whole surah of Arabic took ~90 ms a frame:
+            # so only the lines in view now or a frame ago are moved; the rest wait, out of sight, until they come in
+            reach = 120 * S
+            for i in range(bisect.bisect_left(self.line_ys, min(self.offset, self.offset - step) - reach),
+                           bisect.bisect_right(self.line_ys, max(self.offset, self.offset - step) + H + reach)):
+                self.c.coords(self.lines[i], W - PAD, self.line_ys[i] - self.offset)
+        speed = min(1.0, abs(step) / max(dt, 1e-3) / 1800)
+        self.stretch = 0.0 if speed == 0 and self.stretch < 0.02 else ease(self.stretch, speed, 14 if speed > self.stretch else 6)
         self._edges()
-        if self.pos == self.target and self.depth < 0.02 and self.glow < 0.02:
-            self.depth = self.glow = 0.0
-            self._edges()
+        if self.pos == self.target and not self.over and not self.stretch:
             self.gliding = False
             return effects.fine_timer(False)
         self.top.after(4, self._glide)
 
     def _edges(self):
-        """Fade strength from how far the content runs under each edge (deeper frost while scrolling fast), and the
-        orb rolling down its rail at the scroll position, faded in while scrolling."""
-        room, deep = max(0, self.bottom - H), round(4 * self.depth)
+        """Fade strength from how far the content runs under each edge, and the glass capsule in its groove: longer
+        while scrolling fast, squashed against the end while the content is pulled past it."""
+        room = max(0, self.bottom - H)
         for top_edge, item in self.fade_items.items():
             under = self.offset if top_edge else room - self.offset
-            level = min(8, max(0, round(8 * under / self.fade_h[top_edge])))
-            art = (self.fade_deep[top_edge][deep - 1] if deep and level == 8 and self.fade_deep
-                   else self.fade_levels[top_edge][level])
-            self.c.itemconfigure(item, image=art)
-        glow = round(6 * self.glow)
-        if not room or not glow:
+            self.c.itemconfigure(item, image=self.fade_levels[top_edge][min(8, max(0, round(8 * under / self.fade_h[top_edge])))])
+        if not room:
             for item in (self.rail, self.thumb):
                 self.c.itemconfigure(item, state="hidden")
             return
-        top, track = int(26 * S), H - 2 * int(26 * S)
-        if glow not in self.rail_art:
-            self.rail_art[glow] = ImageTk.PhotoImage(_rail(track, glow / 6), master=self.top)
-        travel = track * self.offset / room
-        turn = round(math.degrees(travel / (9.5 * S)) / 15) % 24 * 15  # rolls without slipping: turn = distance / r
-        if (turn, glow) not in self.orb_art:
-            self.orb_art[turn, glow] = ImageTk.PhotoImage(_orb(-turn, glow / 6), master=self.top)
-        x = W - int(17 * S)  # the whole orb inside the card's edge
-        self.c.itemconfigure(self.rail, image=self.rail_art[glow], state="normal")
+        top, track, x = int(26 * S), H - 2 * int(26 * S), W - int(14 * S)
+        if not self.rail_art:
+            self.rail_art = ImageTk.PhotoImage(_rail(track), master=self.top)
+        size = int(26 * S * (1 + 0.6 * self.stretch) - min(12 * S, abs(self.over) * 0.5))
+        if size not in self.beads:
+            self.beads[size] = ImageTk.PhotoImage(_bead(size), master=self.top)
+        y = top + (track - size) * min(max(self.offset / room, 0.0), 1.0)
+        self.c.itemconfigure(self.rail, image=self.rail_art, state="normal")
         self.c.coords(self.rail, x, top)
-        self.c.itemconfigure(self.thumb, image=self.orb_art[turn, glow], state="normal")
-        self.c.coords(self.thumb, x, top + travel)
+        self.c.itemconfigure(self.thumb, image=self.beads[size], state="normal")
+        self.c.coords(self.thumb, x, y)
 
     def _open(self, url):
         self.keep = True  # the browser takes focus: stay open so more sources can be checked (Esc or ✕ closes)
