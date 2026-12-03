@@ -285,8 +285,8 @@ def _card_assets():
 
 
 def _bead(size, lit):
-    """The scroll thumb: a short, wide, glossy cream bead, round like a pearl capsule: lit across its width, a bright
-    gloss streak near the top-left, a thin warm rim so it shows on the white glass, and a soft shadow under it."""
+    """The scroll thumb: a short, wide bead of frosted white glass: lit across its width, a bright gloss streak near
+    the top-left, a thin cool rim so it shows on the white card, a little see-through, and a soft shadow under it."""
     k, w = 4, max(6, int(6 * S))
     bw, bh = w * k, size * k
     W4, H4, pad = bw + 6 * k, bh + 6 * k, 3 * k
@@ -296,17 +296,17 @@ def _bead(size, lit):
     out.putalpha(shadow.filter(ImageFilter.GaussianBlur(1.5 * k)))
     x, y = np.linspace(-1, 1, bw)[None, :], np.linspace(0, 1, bh)[:, None]
     light = np.sqrt(np.clip(1 - x * x, 0, 1)) * (1 - 0.12 * y)  # round across, a touch darker toward the bottom
-    lo, hi = np.array([204, 194, 170]), np.array([255, 252, 243])  # warm cream edge -> near-white crown
+    lo, hi = np.array([214, 217, 223]), np.array([255, 255, 255])  # cool frosted edge -> pure white crown
     rgb = lo + (hi - lo) * light[..., None]
     gloss = np.exp(-((x + 0.35) / 0.2) ** 2) * np.exp(-((y - 0.22) / 0.28) ** 2)  # the shine, upper left
     rgb = rgb + (255 - rgb) * (0.9 * gloss)[..., None]
     body = Image.new("L", (W4, H4))
-    ImageDraw.Draw(body).rounded_rectangle((pad, pad, pad + bw - 1, pad + bh - 1), bw // 2, fill=255 if lit else 225)
+    ImageDraw.Draw(body).rounded_rectangle((pad, pad, pad + bw - 1, pad + bh - 1), bw // 2, fill=245 if lit else 210)  # frosted: the glass shows through a little
     rim = Image.new("L", (W4, H4))
     ImageDraw.Draw(rim).rounded_rectangle((pad, pad, pad + bw - 1, pad + bh - 1), bw // 2, outline=150, width=k)
     face = Image.new("RGB", (W4, H4))
     face.paste(Image.fromarray(rgb.astype(np.uint8)), (pad, pad))
-    face = Image.composite(Image.new("RGB", (W4, H4), (168, 156, 130)), face, rim)
+    face = Image.composite(Image.new("RGB", (W4, H4), (160, 164, 172)), face, rim)
     out = Image.alpha_composite(out, Image.merge("RGBA", (*face.split(), body)))
     return out.resize((W4 // k, H4 // k), Image.LANCZOS)
 
