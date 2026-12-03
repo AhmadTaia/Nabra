@@ -214,6 +214,77 @@ def hedged(parts, models, json_mode=False):
     raise error
 
 
+def streamed(parts, models, on_text):
+    """The answer as Gemini writes it: on_text(text so far) on every piece, so the card can type it in.
+    Raced like hedged(): one stream, another on the next model every HEDGE_AFTER without a first word; the first to
+    speak wins. Any trouble before the end falls back to hedged() (one whole reply), so an answer still comes."""
+    body = json.dumps({"contents": [{"parts": parts}]})
+    ordered, events, conns = list(_active_models(models)), queue.Queue(), []
+
+    def run(i, model):
+        conn = http.client.HTTPSConnection(HOST, timeout=10)
+        conns.append(conn)
+        try:
+            conn.request("POST", f"/v1beta/models/{model}:streamGenerateContent?alt=sse", body,
+                         {"Content-Type": "application/json", "x-goog-api-key": API_KEY})
+            r = conn.getresponse()
+            if r.status != 200:
+                return events.put((i, "error", f"HTTP {r.status}"))
+            conn.sock.settimeout(30)
+            for line in r:  # server-sent events: "data: {json}" lines
+                if line.startswith(b"data:"):
+                    chunk = json.loads(line[5:])
+                    piece = "".join(p.get("text", "") for c in chunk.get("candidates", [])[:1]
+                                    for p in c.get("content", {}).get("parts", []))
+                    if piece:
+                        events.put((i, "text", piece))
+            events.put((i, "done", None))
+        except Exception as e:  # dropped, timed out, or closed because another stream won
+            events.put((i, "error", str(e)))
+
+    started, failed, winner, text = 0, 0, None, ""
+
+    def start():
+        nonlocal started
+        threading.Thread(target=run, args=(started, ordered[started % len(ordered)]), daemon=True).start()
+        started += 1
+
+    start()
+    try:
+        while True:
+            try:
+                i, kind, value = events.get(timeout=HEDGE_AFTER if winner is None and started < len(ordered) else 30)
+            except queue.Empty:
+                if winner is None and started < len(ordered):  # no first word yet: race the next model
+                    start()
+                    continue
+                raise TimeoutError("answer stream stalled")
+            if winner is None and kind == "text":
+                winner = i
+            if winner is not None and i != winner:
+                continue  # a slower stream: ignored
+            if kind == "text":
+                text += value
+                on_text(text)
+            elif kind == "done":
+                return text.strip()
+            else:
+                failed += 1
+                if winner is not None or failed >= len(ordered):
+                    raise RuntimeError(value)
+                if started < len(ordered):
+                    start()
+    except Exception as e:
+        print("answer stream failed, asking for the whole reply:", e)
+        return hedged(parts, models)
+    finally:
+        for conn in conns:  # stop the losing streams
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
 def wav_bytes(audio):
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
@@ -384,10 +455,11 @@ def warm_cards():
         time.sleep(3)  # spaced out: a burst of Wikipedia lookups gets refused (429)
 
 
-def ask(audio):
+def ask(audio, stream=False):
     """Alt+Copilot: the spoken question -> (question, answer text with [link: ...] lines, league panels for the card);
     ('', '', []) if none.
-    Two quick calls: hear the question and pick the live data it needs, then answer from that data."""
+    Two quick calls: hear the question and pick the live data it needs, then answer from that data.
+    stream: open the card as soon as the question is known and type the answer into it as Gemini writes it."""
     if is_silent(audio):
         return "", "", []
     today = datetime.date.today().strftime("%A %d %B %Y")
@@ -414,12 +486,15 @@ def ask(audio):
     # no clear subject ("what is my mentality?"): no picture, rather than a random hit for the question
     image, sources = str(route.get("image") or "").strip(), [str(x) for x in (route.get("sources") or [])[:2]]
     answer.prefetch_lookups([("img", image)] * bool(image) + [("src", x) for x in sources])  # load during the answer
+    ready = str(route.get("answer") or "").strip() if not route.get("topics") else ""  # timeless: answered in the 1st call
+    if stream and not ready and route.get("only_table") is not True:
+        answer.open_stream(q)  # the card opens now, with the question; the answer types in while the data loads
     data, links, panels = live.gather(route.get("topics") or [], route.get("search") or q, route.get("place") or "")
     answer.prefetch(panels)  # logos and headshots load while Gemini writes the answer
     if route.get("only_table") is True and panels:  # "PL standings": just the tables, no text (and no 2nd call)
         return q, "", panels
-    text = (str(route.get("answer") or "").strip() if not route.get("topics") else "") or hedged(  # timeless: answered in the 1st call
-        [{"text": ANSWER_PROMPT.format(today=today, q=q, data=data or "(none needed)")}], ASK_MODELS)
+    prompt = [{"text": ANSWER_PROMPT.format(today=today, q=q, data=data or "(none needed)")}]
+    text = ready or (streamed(prompt, ASK_MODELS, answer.stream_text) if stream else hedged(prompt, ASK_MODELS))
     first, _, rest = text.partition("\n")  # the picture goes right under the first line, as the model used to put it
     cited = [k for k in range(1, len(links) + 1) if f"[{k}]" in text or re.search(rf"\[[\d, ]*\b{k}\b[\d, ]*\]", text)]
     extra = ("".join(f"\n[link: {sup(k)}  {links[k - 1][0]} | {links[k - 1][1]}]" for k in cited) if cited  # cited pages
@@ -741,11 +816,16 @@ def dictate_loop():
             elif state["ask"] and held_samples >= RATE * MIN_SECONDS:
                 state["mode"] = "working"
                 started = time.time()
-                question, reply, panels = ask(to_audio(chunks))
+                try:
+                    question, reply, panels = ask(to_audio(chunks), stream=True)
+                except Exception:
+                    answer.end_stream()  # a card that opened for the answer must not stay empty
+                    raise
                 print(f"asked ({time.time() - started:.1f}s):", question, "->", reply[:80].replace("\n", " "))
                 if reply or panels:  # standings-only cards have no text, just the tables
                     answer.show(question, reply, panels)
                 else:
+                    answer.end_stream()
                     beep("error")
             elif held_samples >= RATE * MIN_SECONDS:  # a quick tap does nothing; only a real hold dictates
                 state["mode"] = "working"

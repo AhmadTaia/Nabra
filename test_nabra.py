@@ -312,7 +312,7 @@ old = answer._wiki, answer._jobs
 answer._wiki = lambda q, **p: {"title": "Eiffel Tower", "fullurl": "https://en.wikipedia.org/wiki/Eiffel_Tower"} if "Eiffel" in q else {}
 answer._jobs = __import__("queue").Queue()
 answer.show("How tall is it?", "About 330 m.\n[source: Eiffel Tower]\n[source: Eiffel Tower height]\n[source: xyzzy]")
-q, items = answer._jobs.get_nowait()
+_, q, items = answer._jobs.get_nowait()
 assert [v for k, v in items if k == "link"] == [
     ("Eiffel Tower · Wikipedia", "https://en.wikipedia.org/wiki/Eiffel_Tower"),
     ("Search: Eiffel Tower height", "https://www.google.com/search?q=Eiffel+Tower+height"),  # same article: searched instead

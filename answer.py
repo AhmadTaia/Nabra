@@ -221,7 +221,22 @@ def show(question, text, panels=()):
         items.insert(at, ("panel", (list(panels), logos)))
     if question and (text or not panels) and not any(k in ("song", "match", "scores") for k, _ in parts):  # not for those
         items.append(("link", search_link(question)))
-    _jobs.put((question, items))
+    _jobs.put(("final", question, items))
+
+
+def open_stream(question):
+    """Thread-safe: open the card now with just the question; stream_text() types the answer in."""
+    _jobs.put(("open", question))
+
+
+def stream_text(text):
+    """Thread-safe: the answer so far, shown on the open card (show() then swaps in the finished card)."""
+    _jobs.put(("text", text))
+
+
+def end_stream():
+    """Thread-safe: no answer is coming after all: close a card that opened for one."""
+    _jobs.put(("end",))
 
 
 def _glass(x, y):
@@ -298,9 +313,11 @@ def _fit(font, text, width):
 
 
 class Card:
-    def __init__(self, root, question, items):
+    def __init__(self, root, question, items, reuse=None):
+        """reuse: (glass, raw) of the card this one replaces in place (the streamed answer), so nothing is regrabbed."""
         x, y = (root.winfo_screenwidth() - W) // 2, (root.winfo_screenheight() - H) // 2
-        glass, self.raw = _glass(x, y)
+        glass, self.raw = reuse or _glass(x, y)
+        self.reuse, self.stream_item = (glass, self.raw), None
         self.photos = [ImageTk.PhotoImage(glass, master=root)]  # keep references: Tk drops images that are collected
         self.top = self._win = top = tk.Toplevel(root)
         top.overrideredirect(True)
@@ -360,6 +377,9 @@ class Card:
                 y = c.bbox(item)[3] + 8 * S
             elif kind == "table":
                 y = self._table(value, y + 4 * S) + 14 * S
+            elif kind == "stream":  # the answer as it is written: one text block, updated by stream()
+                self.stream_item = c.create_text(PAD, y, text="…", font=(FONT, 13), fill=MUTED, width=width, anchor="nw")
+                y += 40 * S
             elif kind == "panel":
                 (self.panels, self.logos), self.panel_y = value, y + 4 * S
                 self.pick = [0, next(iter(self.panels[0]["views"]))]  # first view: Table, or Drivers for F1
@@ -770,6 +790,15 @@ class Card:
         self.pick[1] = view
         self._redraw_panel()
 
+    def stream(self, text):
+        """Show the answer so far: headings, paragraphs and bullets as plain lines (tables, pictures and sources
+        arrive with the finished card a moment later)."""
+        lines = [v for k, v in blocks(text) if k in ("h", "p", "li")]
+        self.c.itemconfigure(self.stream_item, text="\n\n".join(lines) or "…", fill=TEXT if lines else MUTED)
+        self.bottom = self.c.bbox(self.stream_item)[3] + self.offset + PAD
+        self.c.configure(scrollregion=(0, 0, W, max(H, self.bottom)))
+        self._edges()
+
     def _scroll(self, units):
         """Move the target by units of 24 px, then glide there (eased by time, ~60+ fps) instead of jumping."""
         self.target = min(max(self.target + units * 24 * S, 0), max(0, self.bottom - H))
@@ -848,10 +877,28 @@ def _ui():
     def poll():
         nonlocal card
         while not _jobs.empty():
+            job = _jobs.get()
+            streaming = bool(card and card.stream_item)
+            if job[0] == "text":
+                if streaming and card.top:
+                    card.stream(job[1])
+                continue
+            if job[0] == "end":
+                if streaming and card.top:
+                    card.close()
+                continue
+            if job[0] == "final" and streaming:
+                if not card.top:  # the streamed card was closed by the user: don't pop the answer back up
+                    card = None
+                    continue
+                new = Card(root, *job[1:], reuse=card.reuse)  # same glass, drawn over the old one: no flash
+                card.close(animate=False)
+                card = new
+                continue
             if card:
                 card.close(animate=False)
-            card = Card(root, *_jobs.get())
-        root.after(100, poll)
+            card = Card(root, job[1], [("stream", "")]) if job[0] == "open" else Card(root, *job[1:])
+        root.after(40, poll)
     poll()
     root.mainloop()
 
