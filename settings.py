@@ -354,11 +354,11 @@ class Settings:
         self.base, self.raw = glass(x, y)
         self.mask, self.rim = card_edges()
         self.x, self.y = x, y
-        # outside the corners: see-through (the live desktop). The edge's half-covered pixels blend into a fixed dark
-        # edge colour, not a desktop snapshot that goes stale when the wallpaper or a window behind changes
-        self.mask = self.mask.point(lambda v: 0 if v < 64 else v)  # the faintest edge pixels: see-through too
-        self.under = Image.composite(Image.new("RGB", (W, H), (26, 26, 30)), Image.new("RGB", (W, H), effects.KEY),
-                                     self.mask.point(lambda v: 255 * (v > 0)))
+        # outside the corners: see-through (the live desktop). The edge's half-covered pixels blend over the desktop as
+        # it was at opening; watch_corners() keeps them in step when the wallpaper or a window behind changes
+        self.under = Image.composite(self.raw, Image.new("RGB", (W, H), effects.KEY), self.mask.point(lambda v: 255 * (v > 0)))
+        c = px(RADIUS) + 3
+        self.corners = [(0, 0, c, c), (W - c, 0, W, c), (0, H - c, c, H), (W - c, H - c, W, H)]
         self.base_rim = Image.alpha_composite(self.base.convert("RGBA"), self.rim)  # fixed: made once, not per frame
         pane = self.under.copy()
         pane.paste(self.base_rim.convert("RGB"), (0, 0), self.mask)
@@ -741,6 +741,7 @@ class Settings:
                 self.c.itemconfigure(item, state="normal")
             self.show()  # text and fields back, the real pane drawn
             self.tab_change = time.perf_counter()  # and the page slides in
+            self.top.after(300, self.watch_corners)
             return self.start_animation()
         e = 1 - (1 - t) ** 3  # ease-out cubic: appears quickly, settles gently
         self.top.attributes("-alpha", min(1.0, e * 1.5))
@@ -748,6 +749,38 @@ class Settings:
         self.photo = ImageTk.PhotoImage(Image.blend(soft, card, min(1.0, max(0.0, (e - 0.2) / 0.8))), master=self.top)
         self.c.itemconfigure(self.bg, image=self.photo)
         self.top.after(1, self.open_frame)
+
+    def watch_corners(self):
+        """Every 0.3 s: re-blend the rounded corners' edge pixels with what is behind the window now. Their see-through
+        neighbours show it, so the curve stays smooth on a new wallpaper or window, not tinted by the old one."""
+        if getattr(self, "closing", False) or not self.top.winfo_exists():
+            return
+        if not (self.opening or self.animating):
+            x0, y0, changed = self.top.winfo_rootx(), self.top.winfo_rooty(), False
+            for box in self.corners:
+                try:
+                    shot = ImageGrab.grab((x0 + box[0], y0 + box[1], x0 + box[2], y0 + box[3])).convert("RGB")
+                except OSError:
+                    break
+                m = self.mask.crop(box)
+                seen = m.point(lambda v: 255 * (v == 0))  # fully see-through: these pixels show the desktop
+                # each edge pixel takes the average of the see-through pixels around it (normalised blur)
+                num = np.asarray(Image.composite(shot, Image.new("RGB", shot.size), seen).filter(ImageFilter.GaussianBlur(2.5)), float)
+                den = np.asarray(seen.filter(ImageFilter.GaussianBlur(2.5)), float)[..., None]
+                est = Image.fromarray(np.where(den > 2, num * 255 / np.maximum(den, 1), 0).clip(0, 255).astype(np.uint8))
+                edge = m.point(lambda v: 255 * (0 < v < 255))
+                old = self.under.crop(box)
+                if ImageChops.multiply(ImageChops.difference(est, old).convert("L"), edge).getextrema()[1] <= 6:
+                    continue
+                under = Image.composite(est, old, edge)
+                self.under.paste(under, box)
+                pane = under.copy()
+                pane.paste(self.base_rim.crop(box).convert("RGB"), (0, 0), m)
+                self.pane.paste(pane.convert("RGBA"), box)
+                changed = True
+            if changed:
+                self.draw()
+        self.top.after(300, self.watch_corners)
 
     def draw(self):
         if getattr(self, "opening", None):  # the entrance owns the picture until it is done
