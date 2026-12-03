@@ -2,7 +2,7 @@
 
 The glass is a blurred, tinted snapshot of the screen behind it, taken the moment it opens.
 """
-import ctypes, os, queue, re, threading, urllib.parse, webbrowser
+import ctypes, math, os, queue, re, time, threading, urllib.parse, webbrowser
 import tkinter as tk
 import tkinter.font as tkfont
 from concurrent.futures import ThreadPoolExecutor
@@ -340,20 +340,32 @@ class Card:
             for item in c.find_all():
                 if item > after:
                     c.addtag_withtag("below", item)
-        fade = int(24 * S)  # text melts into the glass at the top and bottom edges instead of being cut off
-        for top_edge in (True, False):
-            strip = glass.crop((0, 0, W, fade) if top_edge else (0, H - fade, W, H)).convert("RGBA")
-            ramp = Image.linear_gradient("L").resize((W, fade))
-            strip.putalpha(ImageChops.invert(ramp) if top_edge else ramp)
-            self.photos.append(ImageTk.PhotoImage(strip, master=root))
-            self.fixed.append((c.create_image(0, 0 if top_edge else H - fade, image=self.photos[-1], anchor="nw",
-                                              tags=("fade",)), 0, 0 if top_edge else H - fade))
+        # text melts into the glass at the edges instead of being cut off (the top one also clears the ✕). Each fade
+        # is only as strong as the content running under it (one of 9 levels per frame), so nothing is dimmed at rest
+        self.fade_h, self.fade_levels, self.fade_items = {True: int(66 * S), False: int(48 * S)}, {}, {}
+        for top_edge, fh in self.fade_h.items():
+            strip = glass.crop((0, 0, W, fh) if top_edge else (0, H - fh, W, H)).convert("RGBA")
+            g = Image.linear_gradient("L").resize((W, fh))  # 0 at the top of the strip, 255 at its bottom
+            lo, hi = (0.35, 1.0) if top_edge else (0.0, 0.75)  # solid glass by the edge (and behind the ✕)
+            ramp = g.point(lambda v, lo=lo, hi=hi: int(255 * (lambda x: x * x * (3 - 2 * x))(  # smoothstep ramp
+                min(1.0, max(0.0, (v / 255 - lo) / (hi - lo))))))
+            ramp = ImageChops.invert(ramp) if top_edge else ramp
+            self.fade_levels[top_edge] = [ImageTk.PhotoImage(Image.merge("RGBA", (*strip.split()[:3], ramp.point(
+                lambda v, k=k: v * k // 8))), master=root) for k in range(9)]
+            item = c.create_image(0, 0 if top_edge else H - fh, image=self.fade_levels[top_edge][0], anchor="nw",
+                                  tags=("fade",))
+            self.fade_items[top_edge] = item
+            self.fixed.append((item, 0, 0 if top_edge else H - fh))
+        self.thumbs, self.thumb_lit = {}, False  # the scroll thumb: a thin frosted pill, brighter while moving
+        self.thumb = c.create_image(W - int(7 * S), 0, anchor="ne", state="hidden", tags=("fade",))
         self.fixed.append((close, W - PAD, PAD))
         self.close_item, self.bottom = close, y + PAD
         c.tag_raise("fade")
         c.tag_raise(close)
         c.configure(scrollregion=(0, 0, W, max(H, self.bottom)))
         self.target, self.offset, self.gliding = 0, 0, False  # scrolled px: content moves, the glass never does
+        self.pos = 0.0  # the exact eased scroll position (offset is the whole pixels the content has moved)
+        self._edges()
         top.bind("<MouseWheel>", lambda e: self._scroll(-e.delta / 120 * 2))  # precision touchpads send small deltas
         for key, n in (("<Down>", 1), ("<Up>", -1), ("<Next>", 10), ("<Prior>", -10)):
             top.bind(key, lambda e, n=n: self._scroll(n))
@@ -455,6 +467,8 @@ class Card:
             self.bottom += self.scores_end - old
             self.c.tag_raise("fade")
             self.c.tag_raise(self.close_item)
+            self._scroll(0)  # still inside the new height
+            self._edges()
         self.top.after(SCORES_REFRESH_MS, self._refresh_scores)
 
     def _match(self, home, home_logo, away, away_logo, competition, day, time, y):
@@ -710,6 +724,8 @@ class Card:
         self.c.configure(scrollregion=(0, 0, W, max(H, self.bottom)))
         self.c.tag_raise("fade")
         self.c.tag_raise(self.close_item)
+        self._scroll(0)  # still inside the new height
+        self._edges()
 
     def _pick_league(self, short):
         self.pick[0] = next(i for i, p in enumerate(self.panels) if p["short"] == short)
@@ -722,27 +738,59 @@ class Card:
         self._redraw_panel()
 
     def _scroll(self, units):
-        """Move the target by units of 24 px, then glide there (eased, ~60 fps) instead of jumping."""
+        """Move the target by units of 24 px, then glide there (eased by time, ~60+ fps) instead of jumping."""
         self.target = min(max(self.target + units * 24 * S, 0), max(0, self.bottom - H))
-        if not self.gliding:
-            self.gliding = True
+        if not self.gliding and abs(self.target - self.pos) >= 0.5:
+            self.gliding, self.glide_t = True, time.perf_counter()
+            effects.fine_timer(True)
             self._glide()
 
     def _glide(self):
         if not self.top:
-            return
-        gap = self.target - self.offset
-        if abs(gap) < 1:
             self.gliding = False
+            return effects.fine_timer(False)
+        now = time.perf_counter()
+        dt, self.glide_t = min(now - self.glide_t, 0.05), now
+        gap = self.target - self.pos
+        if abs(gap) < 0.5:
+            self.pos = self.target
+        else:
+            self.pos += gap * (1 - math.exp(-dt * 16))  # the same ease-out whatever the frame rate
+        step = round(self.pos) - self.offset
+        if step:
+            # move the content items, not the view: scrolling the view makes Windows shift the whole picture, glass
+            # too, before the glass is put back, so the text seemed to sink into the card
+            self.c.move("all", 0, -step)
+            for item, x, y in self.fixed:
+                self.c.coords(item, x, y)
+            self.offset += step
+        self._edges(lit=True)
+        if self.pos == self.target:
+            self.gliding = False
+            effects.fine_timer(False)
+            self.top.after(700, lambda: self.top and not self.gliding and self._edges())  # the thumb dims again
             return
-        step = round(gap * 0.22) or (1 if gap > 0 else -1)  # a part of the way each frame: eases out
-        # move the content items, not the view: scrolling the view makes Windows shift the whole picture, glass too,
-        # before the glass is put back, so the text seemed to sink into the card
-        self.c.move("all", 0, -step)
-        for item, x, y in self.fixed:
-            self.c.coords(item, x, y)
-        self.offset += step
-        self.top.after(12, self._glide)
+        self.top.after(4, self._glide)
+
+    def _edges(self, lit=False):
+        """Fade strength from how far the content runs under each edge, and the scroll thumb's size and place."""
+        room = max(0, self.bottom - H)
+        for top_edge, item in self.fade_items.items():
+            under = self.offset if top_edge else room - self.offset
+            self.c.itemconfigure(item, image=self.fade_levels[top_edge][min(8, max(0, round(8 * under / self.fade_h[top_edge])))])
+        if not room:
+            return self.c.itemconfigure(self.thumb, state="hidden")
+        track = H - 2 * int(16 * S)
+        size = max(int(36 * S), int(track * H / self.bottom))
+        key = (size, lit)
+        if key not in self.thumbs:  # drawn at 4x, scaled down: a smooth pill
+            w4, h4 = int(4 * S) * 4, size * 4
+            pill = Image.new("RGBA", (w4, h4), (255, 255, 255, 0))
+            ImageDraw.Draw(pill).rounded_rectangle((0, 0, w4 - 1, h4 - 1), w4 // 2, fill=(255, 255, 255, 150 if lit else 70))
+            self.thumbs[key] = ImageTk.PhotoImage(pill.resize((w4 // 4, size), Image.LANCZOS), master=self.top)
+        y = int(16 * S) + (track - size) * self.offset / room
+        self.c.itemconfigure(self.thumb, image=self.thumbs[key], state="normal")
+        self.c.coords(self.thumb, W - int(7 * S), y)
 
     def _open(self, url):
         self.keep = True  # the browser takes focus: stay open so more sources can be checked (Esc or ✕ closes)

@@ -87,8 +87,8 @@ def glass(x, y):
 
 
 def card_edges():
-    """Anti-aliased card shape and rim, drawn 4x and scaled down. The window is a plain rectangle: outside this shape
-    it shows the untouched screenshot, so the rounded corners blend into the desktop (a window region is jagged)."""
+    """Anti-aliased card shape and rim, drawn 4x and scaled down. Outside this shape the window is see-through
+    (effects.KEY), so the rounded corners show the live desktop (a window region would be jagged)."""
     k = 4
     big, r = (W * k, H * k), px(RADIUS) * k
     line = Image.new("L", big)
@@ -354,8 +354,11 @@ class Settings:
         self.base, self.raw = glass(x, y)
         self.mask, self.rim = card_edges()
         self.x, self.y = x, y
-        # outside the corners: see-through (the live desktop); the rounded edge itself blends over the snapshot
-        self.under = Image.composite(self.raw, Image.new("RGB", (W, H), effects.KEY), self.mask.point(lambda v: 255 * (v > 0)))
+        # outside the corners: see-through (the live desktop). The edge's half-covered pixels blend into a fixed dark
+        # edge colour, not a desktop snapshot that goes stale when the wallpaper or a window behind changes
+        self.mask = self.mask.point(lambda v: 0 if v < 64 else v)  # the faintest edge pixels: see-through too
+        self.under = Image.composite(Image.new("RGB", (W, H), (26, 26, 30)), Image.new("RGB", (W, H), effects.KEY),
+                                     self.mask.point(lambda v: 255 * (v > 0)))
         self.base_rim = Image.alpha_composite(self.base.convert("RGBA"), self.rim)  # fixed: made once, not per frame
         pane = self.under.copy()
         pane.paste(self.base_rim.convert("RGB"), (0, 0), self.mask)
