@@ -758,7 +758,7 @@ class Card:
             return
         top, self.top = self.top, None  # None at once: scrolling and second clicks stop here
         mask, logo = _card_assets()
-        effects.animate_close(top, self.c, self.fixed[0][0], self.raw, mask, logo, RADIUS, S,
+        effects.animate_close(top, self.c, self.fixed[0][0], mask, logo, RADIUS, S,
                               on_photo=lambda p: self.photos.__setitem__(0, p))
 
 

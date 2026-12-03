@@ -49,7 +49,7 @@ SLIDER = (240, 310, R, 310)                # brightness slider: x0, y, x1, y
 PREVIEW_C = (346, 240)                     # live bubble preview centre
 GLIDE_SECONDS = 0.28                       # the glass pill gliding to a new choice
 MODE_ICONS = {"dictate": 0xE720, "notes": 0xE8A5, "ask": 0xE721}  # Segoe Fluent Icons: mic, page, magnifier
-OPEN_SECONDS = 0.7                         # the entrance: frost blooms from the middle
+OPEN_SECONDS = 0.6                         # the entrance: frost fades in, rises and sharpens
 CLOSE_SECONDS = 1.0                        # the exit: light sweep, the pane gathers into the orb, it fades
 TAB_SECONDS, TAB_SLIDE = 0.26, 22          # tab change: the page slides in this far (96-dpi px) and fades up
 SOUND_ICONS = {"classic": 0xEA8F, "soft": 0xE993, "chime": 0xEC4F, "off": 0xE74F}  # bell, low volume, note, mute
@@ -353,14 +353,23 @@ class Settings:
         x, y = (top.winfo_screenwidth() - W) // 2, max(0, (top.winfo_screenheight() - H) // 2 - px(20))
         self.base, self.raw = glass(x, y)
         self.mask, self.rim = card_edges()
+        self.x, self.y = x, y
+        # outside the corners: see-through (the live desktop); the rounded edge itself blends over the snapshot
+        self.under = Image.composite(self.raw, Image.new("RGB", (W, H), effects.KEY), self.mask.point(lambda v: 255 * (v > 0)))
+        self.base_rim = Image.alpha_composite(self.base.convert("RGBA"), self.rim)  # fixed: made once, not per frame
+        pane = self.under.copy()
+        pane.paste(self.base_rim.convert("RGB"), (0, 0), self.mask)
+        self.pane = pane.convert("RGBA")  # the empty glass with its rim, over the desktop; controls go on top
         top.title("Nabra settings")
         top.overrideredirect(True)
         top.attributes("-topmost", True)
+        top.attributes("-alpha", 0.0)  # open() fades it in
         top.geometry(f"{W}x{H}+{x}+{y}")
         top.update_idletasks()
         self.c = c = tk.Canvas(top, width=W, height=H, highlightthickness=0, bd=0)
         c.pack()
         self.bg = c.create_image(0, 0, anchor="nw")
+        effects.see_through(top, c)
         c.bind("<Motion>", self.motion)
         c.bind("<Leave>", lambda e: self.set_hover(None))
         c.bind("<ButtonPress-1>", self.press)
@@ -691,69 +700,68 @@ class Settings:
             return
         self.closing = True
         self.slides, self.glides, self.tab_change = {}, {}, None
-        effects.animate_close(self.top, self.c, self.bg, self.raw, self.mask, self.logo_img, px(RADIUS), S,
+        effects.animate_close(self.top, self.c, self.bg, self.mask, self.logo_img, px(RADIUS), S,
                               CLOSE_SECONDS, on_photo=lambda p: setattr(self, "photo", p))
 
     def start_animation(self):
         if not self.animating:
             self.animating = True
+            effects.fine_timer(True)
             self.animate()
 
     def open(self):
-        """Entrance: frost blooms out from the middle over the desktop, the glass sharpening as it spreads and settling
-        from a touch larger, then the page slides in. (The exit gathers everything back into the orb.)"""
-        self.draw()  # the finished pane, to grow into
-        card = self.composed
+        """Entrance: the pane fades in as soft frost and rises a little into place, the glass sharpening as it settles,
+        then the page slides in. Opacity and position are the window's own (Windows draws them: no lag).
+        (The exit gathers everything back into the orb.)"""
+        self.draw()  # the finished pane, to sharpen into
         self.open_hidden = [i for i in self.c.find_all() if i != self.bg and self.c.itemcget(i, "state") != "hidden"]
         for item in self.open_hidden:  # everything showing now, logo included, comes back when the frost is done
             self.c.itemconfigure(item, state="hidden")
-        small = card.resize((W // 4, H // 4), Image.BILINEAR).filter(ImageFilter.GaussianBlur(3))
-        self.opening = (time.perf_counter(), card, small.resize((W, H), Image.BILINEAR))
-        self.photo = ImageTk.PhotoImage(self.raw, master=self.top)  # first paint: just the desktop
+        soft = self.under.copy()
+        soft.paste(Image.alpha_composite(self.base_rim, self.layer).convert("RGB").resize((W // 4, H // 4), Image.BILINEAR).filter(ImageFilter.GaussianBlur(3))
+                   .resize((W, H), Image.BILINEAR), (0, 0), self.mask)
+        self.opening = (time.perf_counter(), self.composed, soft)
+        self.photo = ImageTk.PhotoImage(soft, master=self.top)
         self.c.itemconfigure(self.bg, image=self.photo)
-        self.top.after(30, self.open_frame)
+        effects.fine_timer(True)
+        self.top.after(1, self.open_frame)
 
     def open_frame(self):
         t0, card, soft = self.opening
         t = min((time.perf_counter() - t0) / OPEN_SECONDS, 1.0)
         if t >= 1.0:
+            effects.fine_timer(False)
             self.opening = None
+            self.top.attributes("-alpha", 1.0)
+            self.top.geometry(f"+{self.x}+{self.y}")
             for item in self.open_hidden:
                 self.c.itemconfigure(item, state="normal")
             self.show()  # text and fields back, the real pane drawn
             self.tab_change = time.perf_counter()  # and the page slides in
             return self.start_animation()
-        e = t * t * t * (t * (6 * t - 15) + 10)  # smootherstep
-        q = 4  # the bloom's mask is drawn at a quarter size and blurred: a soft, feathered edge
-        m = Image.new("L", (W // q, H // q))
-        reach = math.hypot(W, H) / 2 / q * 1.15 * e
-        cx, cy = W // q // 2, H // q // 2
-        ImageDraw.Draw(m).ellipse((cx - reach, cy - reach * 1.1, cx + reach, cy + reach * 1.1), fill=255)
-        m = m.filter(ImageFilter.GaussianBlur(10)).resize((W, H), Image.BILINEAR)
-        img = Image.blend(soft, card, min(1.0, max(0.0, (e - 0.25) / 0.75)))  # starts as soft frost, sharpens
-        scale = 1.035 - 0.035 * e  # settles from a touch larger
-        w, h = int(W * scale), int(H * scale)
-        img = img.resize((w, h), Image.BILINEAR).crop(((w - W) // 2, (h - H) // 2, (w - W) // 2 + W, (h - H) // 2 + H))
-        frame = self.raw.copy()
-        frame.paste(img, (0, 0), ImageChops.multiply(m, self.mask))
-        self.photo = ImageTk.PhotoImage(frame, master=self.top)
+        e = 1 - (1 - t) ** 3  # ease-out cubic: appears quickly, settles gently
+        self.top.attributes("-alpha", min(1.0, e * 1.5))
+        self.top.geometry(f"+{self.x}+{self.y + round(px(16) * (1 - e))}")
+        self.photo = ImageTk.PhotoImage(Image.blend(soft, card, min(1.0, max(0.0, (e - 0.2) / 0.8))), master=self.top)
         self.c.itemconfigure(self.bg, image=self.photo)
-        self.top.after(4, self.open_frame)
+        self.top.after(1, self.open_frame)
 
     def draw(self):
         if getattr(self, "opening", None):  # the entrance owns the picture until it is done
             return
         layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         self.shapes(layer)
-        card = Image.alpha_composite(Image.alpha_composite(self.base.convert("RGBA"), layer), self.rim)
-        img = self.raw.copy()
-        img.paste(card.convert("RGB"), (0, 0), self.mask)  # smooth corners over the real desktop
+        self.layer = layer
+        img = Image.alpha_composite(self.pane, layer).convert("RGB")  # controls never reach the rounded edge
         self.composed = img
         self.photo = ImageTk.PhotoImage(img, master=self.top)  # keep a reference: Tk drops collected images
         self.c.itemconfigure(self.bg, image=self.photo)
         for e in self.entries:  # each field takes its box's colour, so it reads as part of the glass
             x0, y0, x1, y1 = e.box
-            e.configure(bg="#%02x%02x%02x" % img.crop((x0 + px(14), y0 + px(8), x1 - px(14), y1 - px(8))).resize((1, 1)).getpixel((0, 0)))
+            bg = "#%02x%02x%02x" % img.crop((x0 + px(14), y0 + px(8), x1 - px(14), y1 - px(8))).resize((1, 1)).getpixel((0, 0))
+            if bg != getattr(e, "glass_bg", None):  # a Tk call per field per frame slows every animation
+                e.glass_bg = bg
+                e.configure(bg=bg)
 
     def show(self, tab=None):
         if tab and tab != self.tab:
@@ -838,7 +846,9 @@ class Settings:
         self.draw()
         self.animating = bool(self.slides or self.glides or self.tab_change)
         if self.animating:
-            self.top.after(12, self.animate)
+            self.top.after(2, self.animate)
+        else:
+            effects.fine_timer(False)
 
     def set_color(self, mode, color):
         self.cfg["colors"][mode] = color
