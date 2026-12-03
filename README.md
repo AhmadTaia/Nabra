@@ -84,8 +84,8 @@ Your audio is sent to Google's Gemini API to be transcribed and answered. If you
 
 ## Credits
 
-The settings window uses [Geist and Geist Serif](https://github.com/vercel/geist-font) by Vercel, bundled in `fonts/` under the SIL Open Font License (`fonts/OFL-Geist.txt`). Nabra loads it for itself only; nothing is installed on your PC. `logo.ico` is there if you want the logo on a desktop shortcut to **Start Nabra.bat** (Properties → Change Icon).
+The settings window uses [Geist and Geist Serif](https://github.com/vercel/geist-font) by Vercel, bundled in `fonts/` under the SIL Open Font License (`fonts/OFL-Geist.txt`). The answer card uses [Manrope](https://github.com/googlefonts/manrope), also bundled in `fonts/` under the SIL Open Font License (`fonts/OFL-Manrope.txt`). Nabra loads them for itself only; nothing is installed on your PC. `logo.ico` is there if you want the logo on a desktop shortcut to **Start Nabra.bat** (Properties → Change Icon).
 
 ## License
 
-Nabra is released under the [MIT License](LICENSE). The bundled Geist fonts keep their own SIL Open Font License.
+Nabra is released under the [MIT License](LICENSE). The bundled Geist and Manrope fonts keep their own SIL Open Font License.

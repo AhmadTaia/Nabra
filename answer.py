@@ -2,7 +2,7 @@
 
 The glass is a blurred, tinted snapshot of the screen behind it, taken the moment it opens.
 """
-import ctypes, queue, re, threading, urllib.parse, webbrowser
+import ctypes, os, queue, re, threading, urllib.parse, webbrowser
 import tkinter as tk
 import tkinter.font as tkfont
 from concurrent.futures import ThreadPoolExecutor
@@ -16,8 +16,13 @@ import effects
 
 W, H, PAD, RADIUS = int(440 * S), int(600 * S), int(28 * S), int(34 * S)
 TEXT, MUTED, LINK = "#ffffff", "#d4d4da", "#e9e9f0"  # crisp white text, softer silver for the question, pale links
-# Windows 11's own font: hinted for Tk's GDI text (Geist came out thin and blotchy, its serif had no real bold)
-FONT, SEMI, SERIF = "Segoe UI Variable Text", "Segoe UI Variable Text Semibold", "Segoe UI Variable Display Semib"
+# Manrope (fonts/, OFL), loaded for this process only; Windows lists each weight of the variable font as a family.
+# Windows 11's own font if it is missing (Geist came out thin and blotchy in Tk's GDI text)
+_MANROPE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "Manrope.ttf")
+if os.path.exists(_MANROPE) and ctypes.windll.gdi32.AddFontResourceExW(_MANROPE, 0x10, 0):  # FR_PRIVATE
+    FONT, SEMI, SERIF = "Manrope", "Manrope SemiBold", "Manrope SemiBold"
+else:
+    FONT, SEMI, SERIF = "Segoe UI Variable Text", "Segoe UI Variable Text Semibold", "Segoe UI Variable Display Semib"
 IMAGE_LINE = re.compile(r"^\[image:\s*(.+?)\]$", re.IGNORECASE)
 SOURCE_LINE = re.compile(r"^\[source:\s*(.+?)\]$", re.IGNORECASE)  # resolved to a real page by source()
 SONG_LINE = re.compile(r"^\[song:\s*(.+?)\s*\|\s*(.*?)\s*\|\s*(https://\S*)\s*\|\s*(https://\S+)\]$")  # live.song
