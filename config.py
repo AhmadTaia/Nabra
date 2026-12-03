@@ -18,7 +18,6 @@ DEFAULTS = {
     "modes": {"dictate": True, "notes": True, "ask": True},  # a mode that is off leaves its key to other apps
     "colors": {"dictate": "#9650ff", "notes": "#ff46a5", "ask": "#3c8cff"},  # the bubble's glow per mode
     "sound": "classic",            # a SOUNDS name, or "off"
-    "music_app": "youtube",        # where song and Quran cards open: "spotify", "apple" or "youtube"
 }
 # (frequency Hz, milliseconds) tones for each event
 SOUNDS = {

@@ -57,10 +57,6 @@ SOUND_ICONS = {"classic": 0xEA8F, "soft": 0xE993, "chime": 0xEC4F, "off": 0xE74F
 RADIUS = 28                                # card corners
 SOUNDS = (("classic", "Classic"), ("soft", "Soft"), ("chime", "Chime"), ("off", "Off"))
 TARGETS = (("obsidian", "Obsidian"), ("folder", "Folder"), ("notion", "Notion"))
-MUSIC_APPS = (("spotify", "Spotify"), ("apple", "Apple Music"), ("youtube", "YouTube Music"))
-SIGN_IN = {"spotify": "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F",
-           "apple": "https://music.apple.com/",  # its Sign In button is top right: Apple has no direct sign-in link
-           "youtube": "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F"}
 STEPS = ((170, "Open Google AI Studio", "Sign in with any Google account."),
          (226, "Click “Create API key”", "Pick any project, or let it make one for you. It's free."),
          (282, "Copy the key and paste it below", "It starts with AIza. It is saved only on this PC."),
@@ -351,7 +347,6 @@ class Settings:
         self.drag, self.color_mode = None, "dictate"  # wheel/slider being dragged; the mode whose colour is edited
         self.hsv = {}  # mode -> exact (h, s, v) while editing: re-reading it from the rounded hex makes the marker shake
         self.tab_change = None  # start time while a new tab slides in
-        self.music_open = False  # the music app choice, opened by the AI helper's gear
         self.glides, self.animating = {}, False  # picker -> (start time, start x0, start x1) while its pill glides
         self.tab = "start" if not (self.cfg["api_key"] or ENV_KEY) else "keys"
         self.items, self.hits, self.entries = [], [], []  # (item, tab, notion only), (tab, box, action, link), entries
@@ -454,21 +449,11 @@ class Settings:
             self.key_text[mode] = self.text(t, R - 83, y + 58, self.key_label(mode), font=(self.med, 10),
                                             anchor="center")
             self.hit(t, (R - 150, y + 45, R - 16, y + 71), lambda m=mode: self.pick_key(m))
-        icons = "Segoe Fluent Icons" if "Segoe Fluent Icons" in tkfont.families(self.top) else "Segoe MDL2 Assets"
-        gear = self.text(t, R - 92, 118 + 2 * 88 + 24, chr(0xE713), font=(icons, 13), fill=MUTED, anchor="center")
-        self.hit(t, (R - 106, 118 + 2 * 88 + 10, R - 78, 118 + 2 * 88 + 38), self.toggle_music, gear, TEXT)
         self.text(t, L, 392, "Pick keys you don't use for anything else: Nabra hides them from other apps. "
-                             "Save restarts Nabra with the new keys.", "hints", font=(self.font, 9), fill=FAINT, width=px(R - L))
+                             "Save restarts Nabra with the new keys.", font=(self.font, 9), fill=FAINT, width=px(R - L))
         self.text(t, L, 436, "To erase the last dictation, tap Backspace while you hold the dictate key. "
-                             "A mode that is switched off leaves its key to your other apps.", "hints",
+                             "A mode that is switched off leaves its key to your other apps.",
                   font=(self.font, 9), fill=FAINT, width=px(R - L))
-        # the AI helper's music app, behind its gear
-        self.text(t, L, 390, spaced("Play songs and Quran in"), "music", font=(self.med, 8), fill=FAINT)
-        for (value, title), b in zip(MUSIC_APPS, segments(410, 444, len(MUSIC_APPS))):
-            self.text(t, (b[0] + b[2]) / 2, 427, title, "music", font=(self.med, 10), anchor="center")
-            self.hit(t, b, lambda v=value: self.set_music(v), when="music")
-        self.text(t, L, 456, "Song and Quran cards get a button that opens them there. Picking an app opens its "
-                             "sign-in page in your browser.", "music", font=(self.font, 9), fill=FAINT, width=px(R - L))
 
     def build_look(self):
         t = "look"
@@ -541,12 +526,12 @@ class Settings:
         self.entries.append(e)
         return e
 
-    def hit(self, tab, b, action, link=None, link_fill=LINK, when=False):
-        """A clickable box; `link`: a text item that lights up on hover instead of a box; `when`: as in visible()."""
-        self.hits.append((tab, box(*b), action, (link, link_fill) if link else None, when))
+    def hit(self, tab, b, action, link=None, link_fill=LINK):
+        """A clickable box; `link`: a text item that lights up on hover instead of a box."""
+        self.hits.append((tab, box(*b), action, (link, link_fill) if link else None))
 
     def hit_at(self, e):
-        return next((h for h in self.hits if self.visible(h[0], h[4]) and h[1][0] <= e.x <= h[1][2]
+        return next((h for h in self.hits if h[0] in (None, self.tab) and h[1][0] <= e.x <= h[1][2]
                      and h[1][1] <= e.y <= h[1][3]), None)
 
     def motion(self, e):
@@ -589,9 +574,7 @@ class Settings:
                 "hover" if self.hover and self.hover[1] == b and not self.hover[3] else None)
 
     def visible(self, tab, notion):
-        """notion: False (always), True (Notion notes only), "music" / "hints" (music choice open / closed)."""
-        shown = {True: self.cfg["notes_to"] == "notion", "music": self.music_open, "hints": not self.music_open}
-        return tab in (None, self.tab) and (not notion or shown[notion])
+        return tab in (None, self.tab) and (not notion or self.cfg["notes_to"] == "notion")
 
     # ---- drawing ----
     def shapes(self, layer):
@@ -637,9 +620,6 @@ class Settings:
                 art = toggle_art(self.toggle_pos(mode), self.state((R - 72, y + 6, R - 12, y + 42)))
                 layer.alpha_composite(art, (px(R - 66) - TOGGLE_PAD, px(y + 10) - TOGGLE_PAD))
                 button((R - 150, y + 45, R - 16, y + 71), self.listening == mode)
-            if self.music_open:
-                for (value, _), b in zip(MUSIC_APPS, segments(410, 444, len(MUSIC_APPS))):
-                    button(b, self.cfg["music_app"] == value)
         elif self.tab == "look":
             self.picker(layer, "color", COLOR_TRACK, COLOR_SEGS, [m for m, *_ in MODES].index(self.color_mode))
             self.picker(layer, "sound", SOUND_TRACK, SOUND_SEGS, [n for n, _ in SOUNDS].index(self.cfg["sound"]))
@@ -958,16 +938,6 @@ class Settings:
         self.cfg["sound"] = name
         self.show()
         threading.Thread(target=config.play, args=(name, "notes_on"), daemon=True).start()
-
-    def toggle_music(self):
-        self.music_open = not self.music_open
-        self.show()
-
-    def set_music(self, value):
-        if value != self.cfg["music_app"]:
-            webbrowser.open(SIGN_IN[value])
-        self.cfg["music_app"] = value
-        self.show()
 
     def set_target(self, value):
         self.cfg["notes_to"] = value

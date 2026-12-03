@@ -6,8 +6,6 @@ Each fetcher returns (text for the model, [(title, url) links the user can open 
 import datetime, html as html_lib, json, re, threading, unicodedata, urllib.parse, urllib.request, xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 
-import config
-
 LEAGUES = {"pl": ("eng.1", "Premier League"), "laliga": ("esp.1", "La Liga"), "bundesliga": ("ger.1", "Bundesliga"),
            "seriea": ("ita.1", "Serie A"), "ligue1": ("fra.1", "Ligue 1")}
 WMO = ("0 clear, 1-3 partly cloudy to overcast, 45/48 fog, 51-57 drizzle, 61-67 rain, 71-77 snow, 80-82 showers, "
@@ -271,17 +269,35 @@ def aljazeera():
             "https://www.aljazeera.net/audio/live]")
 
 
-def youtube_music(query):
-    """YouTube Music link that plays the top YouTube result for query (opens in the browser, signed in), else a
-    YouTube Music search. shortcut: reads YouTube's results page, falls back to the search if that page changes."""
+def youtube(query):
+    """Top YouTube result for query: {"url", "title", "channel", "thumb"} (the last three "" when unknown), or a
+    YouTube search when nothing is found. shortcut: reads YouTube's results page; falls back to the search if that
+    page changes."""
+    found = {"url": "https://www.youtube.com/results?" + urllib.parse.urlencode({"search_query": query}),
+             "title": "", "channel": "", "thumb": ""}
     try:
-        html = _get("https://www.youtube.com/results?" + urllib.parse.urlencode({"search_query": query}))
-        found = re.search(rb'"videoId":"([\w-]{11})"', html)
-        if found:
-            return f"https://music.youtube.com/watch?v={found[1].decode()}"
+        page = _get(found["url"]).decode("utf-8", "replace")
+        string = r'"((?:[^"\\]|\\.)*)"'  # a JSON string's body, escapes included
+        hit = re.search(r'"videoRenderer":\{"videoId":"([\w-]{11})"(.{0,8000}?)"ownerText":\{"runs":\[\{"text":' + string,
+                        page, re.S)
+        if hit:
+            text = lambda s: json.loads(f'"{s}"')  # JSON-escaped in the page
+            title = re.search(r'"title":\{"runs":\[\{"text":' + string, hit[2])
+            thumbs = re.findall(r'"url":"(https://i\.ytimg\.com/vi/[^"]+)"', hit[2])  # smallest to largest
+            found.update(url=f"https://www.youtube.com/watch?v={hit[1]}", title=text(title[1]) if title else "",
+                         channel=text(hit[3]), thumb=text(thumbs[-1]) if thumbs else f"https://i.ytimg.com/vi/{hit[1]}/mqdefault.jpg")
+        elif hit := re.search(r'"videoId":"([\w-]{11})"', page):  # another layout: the video, without its names
+            found.update(url=f"https://www.youtube.com/watch?v={hit[1]}", thumb=f"https://i.ytimg.com/vi/{hit[1]}/mqdefault.jpg")
     except Exception as e:
         print("youtube lookup failed:", e)
-    return "https://music.youtube.com/search?" + urllib.parse.urlencode({"q": query})
+    return found
+
+
+def video(query):
+    """A video the user asked for -> card text: its thumbnail, title, channel and a button that opens it."""
+    v = youtube(query)
+    title, channel = (v["title"] or query).replace("|", "/"), (v["channel"] or " ").replace("|", "/")
+    return f"[song: {title} | {channel} | {v['thumb'] or 'https://'} | {v['url']}]"
 
 
 _quran, _quran_lock = [], threading.Lock()  # [(surah, ayah, words, word pairs)] for all 6236 ayat, loaded once
@@ -331,15 +347,14 @@ def quran(ref, heard=""):
         except Exception as e:  # matching is a check; the guess still works without it
             print("quran match failed:", e)
     surah_no, first = int(surah_no), int(ayah_no or 1)
-    with ThreadPoolExecutor(1) as pool:
-        play = pool.submit(recitation, surah_no, first)
-        arabic = _json(f"https://api.alquran.cloud/v1/surah/{surah_no}/quran-uthmani"
-                       f"?offset={first - 1}&limit=300")["data"]  # the longest surah has 286 ayahs
+    arabic = _json(f"https://api.alquran.cloud/v1/surah/{surah_no}/quran-uthmani"
+                   f"?offset={first - 1}&limit=300")["data"]  # the longest surah has 286 ayahs
+    play = youtube(f"Maher Al Muaiqly Surah {arabic['englishName']}")["url"]  # his recitation on YouTube
     where = f" · from Ayah {first}" if ayah_no else ""  # no Arabic name in this line: Tk lays a right-to-left
     # phrase inside an English line out word-reversed
     lines = [f"[song: Surah {arabic['englishName']}{where} | {arabic['englishNameTranslation']} · "
              f"{arabic['numberOfAyahs']} ayahs · {arabic['revelationType']} · recited by Maher Al-Muaiqly | https:// | "
-             f"{play.result()} {music_link('Maher Al Muaiqly Surah ' + arabic['englishName'], find=False)}]"] + [f"[arabic: {arabic['name']}]"] * (not ayah_no)
+             f"{play}]"] + [f"[arabic: {arabic['name']}]"] * (not ayah_no)
     digits = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
     texts = [a["text"].lstrip("﻿") for a in arabic["ayahs"]]
     words = texts[0].split(" ")
@@ -354,34 +369,6 @@ def quran(ref, heard=""):
     return "\n".join(lines)
 
 
-MAHER = "https://cdn.mp3quran.net/audio/maher-muaiqly/r3/"  # all 114 surahs, and mp3quran times every ayah (read 133)
-
-
-def recitation(surah, ayah=1):
-    """Sheikh Maher Al-Muaiqly's recitation of the surah, as an mp3 link that starts at the ayah (#t=seconds)."""
-    url = f"{MAHER}{surah:03}.mp3"
-    if ayah > 1:
-        try:
-            timing = _json(f"https://mp3quran.net/api/v3/ayat_timing?surah={surah}&read=133")
-            url += f"#t={next(t['start_time'] for t in timing if t['ayah'] == ayah) / 1000:.1f}"
-        except Exception as e:  # no timing: the surah from its start
-            print("ayah timing failed:", e)
-    return url
-
-
-MUSIC_APPS = {"spotify": "https://open.spotify.com/search/{}", "apple": "https://music.apple.com/search?term={}",
-              "youtube": "https://music.youtube.com/search?q={}"}
-
-
-def music_link(query, find=True):
-    """Link for query in the music app chosen in settings: on YouTube Music the top result itself (find), else a
-    search there (Spotify and Apple Music have no lookup without signing the app in)."""
-    app = config.load().get("music_app", "youtube")
-    if app == "youtube" and find:
-        return youtube_music(query)
-    return MUSIC_APPS.get(app, MUSIC_APPS["youtube"]).format(urllib.parse.quote(query))
-
-
 def song(query):
     """Song the user sang or played -> card text: a [song: title | artist | cover | play url] line, then [lyrics]
     and the lyrics. iTunes (names, cover), lrclib (lyrics) and a YouTube search (video for the play button), at once."""
@@ -394,7 +381,7 @@ def song(query):
         return next((h["plainLyrics"] for h in hits if h.get("plainLyrics")), "")
 
     with ThreadPoolExecutor(3) as pool:
-        meta, words, play = pool.submit(itunes), pool.submit(lyrics), pool.submit(music_link, query)
+        meta, words, play = pool.submit(itunes), pool.submit(lyrics), pool.submit(lambda: youtube(query)["url"])
     try:
         m = meta.result()
         title, artist, cover = m["trackName"], m["artistName"], m["artworkUrl100"].replace("100x100", "600x600")

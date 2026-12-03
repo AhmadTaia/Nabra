@@ -383,7 +383,7 @@ ROUTE_PROMPT = (
     "Today is {today}. In this recording the user asks a question out loud. Reply with JSON only: "
     '{{"q": the question as you heard it, cleaned up ("" if no question was asked), '
     '"topics": a list from ["f1", "pl", "laliga", "bundesliga", "seriea", "ligue1", "syria", "weather", "prayer", '
-    '"news", "web", "song", "quran", "nextgame", "livescores", "aljazeera"], "search": a short, specific web search query for news/web topics with the likely year '
+    '"news", "web", "song", "quran", "nextgame", "livescores", "aljazeera", "video"], "search": a short, specific web search query for news/web topics with the likely year '
     '(e.g. "2026 UEFA Champions League final" for the latest winner), else "", '
     '"place": the city if the user named one for weather or prayer times, else "", '
     '"only_table": true if the user just asks for league or F1 standings/tables and nothing else, else false, '
@@ -404,7 +404,9 @@ ROUTE_PROMPT = (
     "(e.g. \"2:255\"), \"heard\": the Arabic words recited or quoted, in Arabic script, q \"Which surah is this "
     "from?\". If the user names a surah, or asks to play or listen to one (e.g. \"play Surah Yusuf\"): topics "
     "[\"quran\"], search \"<surah number>\" only (e.g. \"12\"), q \"Surah <name>\". If the user says Al Jazeera "
-    "or asks for Al Jazeera's live news, channel or stream: topics [\"aljazeera\"], q \"Al Jazeera live\". If the user asks for live scores, today's scores or results, what the score is, or how a match or club is doing "
+    "or asks for Al Jazeera's live news, channel or stream: topics [\"aljazeera\"], q \"Al Jazeera live\". If the user asks for a "
+    "video, or to watch or find something on YouTube (a clip, trailer, tutorial, a channel's latest video...): topics "
+    "[\"video\"], search \"<what to type into YouTube's search>\", q the request. If the user asks for live scores, today's scores or results, what the score is, or how a match or club is doing "
     "right now or today: topics [\"livescores\"], search \"<the club or competition named, plain English name>\" or \"\" "
     "for all games (e.g. \"live scores\" -> \"\", \"Chelsea score\" -> \"Chelsea\", \"Premier League scores\" -> "
     "\"Premier League\"). If the user asks when a football club plays next, its next game, match or "
@@ -483,6 +485,8 @@ def ask(audio, stream=False):
     ref = re.fullmatch(r"\s*(\d{1,3})(?::(\d{1,3}))?\s*", str(route.get("search") or ""))
     if "quran" in (route.get("topics") or []) and ref and 1 <= int(ref[1]) <= 114:  # a surah, or one ayah: no 2nd call
         return q, live.quran(ref[1] + (f":{ref[2]}" if ref[2] else ""), str(route.get("heard") or "")), []
+    if "video" in (route.get("topics") or []) and route.get("search"):  # thumbnail and an open button: no 2nd call
+        return q, live.video(str(route["search"])), []
     if "aljazeera" in (route.get("topics") or []):  # the live Arabic audio, one tap away: no 2nd call
         return q, live.aljazeera(), []
     if "livescores" in (route.get("topics") or []):  # today's games, live first, updating on the card: no 2nd call

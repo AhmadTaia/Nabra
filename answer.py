@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 
 import numpy as np
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageGrab, ImageTk
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageGrab, ImageOps, ImageTk
 
 from live import _get, _json, scores  # one HTTP helper and user agent for every lookup; today's football scores
 from pill import S  # the process is DPI-aware (pill.py): sizes are in real pixels
@@ -650,19 +650,28 @@ class Card:
         return y + 12 * S
 
     def _song(self, title, artist, cover, play, y):
-        """Album cover (rounded) with the title, artist and a glass Play button beside it."""
+        """Album cover (rounded) with the title, artist and a glass Play button beside it; a video's wide thumbnail
+        goes across the card instead, with the rest under it."""
         c, side, x = self.c, int(150 * S), PAD
+        wide = cover is not None and cover.width > cover.height * 1.2
         if cover:
-            art = Image.new("RGBA", (side, side))  # fitted, not stretched: wide or tall images keep their shape
-            fit = cover.convert("RGBA")
-            fit.thumbnail((side, side), Image.LANCZOS)
-            art.paste(fit, ((side - fit.width) // 2, (side - fit.height) // 2))
-            mask = Image.new("L", (side * 3, side * 3))
-            ImageDraw.Draw(mask).rounded_rectangle((0, 0, side * 3 - 1, side * 3 - 1), int(18 * S) * 3, fill=255)
-            art.putalpha(ImageChops.multiply(art.getchannel("A"), mask.resize((side, side), Image.LANCZOS)))  # keep see-through logos
+            aw, ah = (W - 2 * PAD, (W - 2 * PAD) * 9 // 16) if wide else (side, side)
+            if wide:  # filled to 16:9: cuts off the black bars YouTube puts on some thumbnails
+                art = ImageOps.fit(cover.convert("RGBA"), (aw, ah), Image.LANCZOS)
+            else:
+                art = Image.new("RGBA", (side, side))  # fitted, not stretched: wide or tall images keep their shape
+                fit = cover.convert("RGBA")
+                fit.thumbnail((side, side), Image.LANCZOS)
+                art.paste(fit, ((side - fit.width) // 2, (side - fit.height) // 2))
+            mask = Image.new("L", (aw * 3, ah * 3))
+            ImageDraw.Draw(mask).rounded_rectangle((0, 0, aw * 3 - 1, ah * 3 - 1), int(18 * S) * 3, fill=255)
+            art.putalpha(ImageChops.multiply(art.getchannel("A"), mask.resize((aw, ah), Image.LANCZOS)))  # keep see-through logos
             self.photos.append(ImageTk.PhotoImage(art, master=self.top))
             c.create_image(PAD, y, image=self.photos[-1], anchor="nw")
-            x = PAD + side + int(16 * S)
+            if wide:
+                y, side = y + ah + int(10 * S), 0
+            else:
+                x = PAD + side + int(16 * S)
         width = W - PAD - x
         item = c.create_text(x, y + 6 * S, text=title, font=(SERIF, 18), fill=TEXT, width=width, anchor="nw")
         top = c.bbox(item)[3] + 4 * S
@@ -670,10 +679,8 @@ class Card:
             item = c.create_text(x, top, text=artist, font=(FONT, 12), fill=MUTED, width=width, anchor="nw")
             top = c.bbox(item)[3] + 14 * S
         h, bx = int(36 * S), x
-        for i, url in enumerate(play.split()):  # a recitation also gets a button for the music app picked in settings
-            label = ("▶  Play on YouTube Music" if "music.youtube.com" in url else "▶  Play on Spotify" if "spotify.com"
-                     in url else "▶  Play on Apple Music" if "music.apple.com" in url else "▶  Play recitation"
-                     if ".mp3" in url else "▶  Listen live")  # Al Jazeera
+        for i, url in enumerate(play.split()):
+            label = "▶  Play on YouTube" if "youtube.com" in url else "▶  Listen live"  # Al Jazeera
             bw = min(width, tkfont.Font(root=self.top, family=SEMI, size=10).measure(label) + int(32 * S))
             if bx > x and bx + bw > W - PAD:  # no room beside the last one: next row
                 bx, top = x, top + h + 10 * S

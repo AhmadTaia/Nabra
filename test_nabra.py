@@ -266,6 +266,15 @@ nabra.gemini = lambda parts, models, json_mode=False: prompts.append(json_mode) 
 old_song, nabra.live.song = nabra.live.song, lambda q: f"[song: {q} | Band | https:// | https://music.youtube.com/watch?v=x]"
 assert nabra.ask(np.zeros(RATE, np.float32))[1].startswith("[song: Band Tune") and all(prompts)
 nabra.live.song = old_song
+
+# a video request: the card straight from live.video (thumbnail, title, channel, open button), no answer call
+nabra.gemini = lambda parts, models, json_mode=False: '{"q": "Show me the trailer", "topics": ["video"], "search": "Dune trailer"}'
+old_get, nabra.live._get = nabra.live._get, lambda url: (
+    b'..."videoRenderer":{"videoId":"abcdefghijk","thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/vi/abcdefghijk/hq720.jpg?a=1\\u0026b=2"}]},'
+    b'"title":{"runs":[{"text":"Dune \\"Part Two\\" Trailer"}]},"ownerText":{"runs":[{"text":"Warner Bros."}]}...')
+assert nabra.ask(np.zeros(RATE, np.float32))[1] == ('[song: Dune "Part Two" Trailer | Warner Bros. | '
+    'https://i.ytimg.com/vi/abcdefghijk/hq720.jpg?a=1&b=2 | https://www.youtube.com/watch?v=abcdefghijk]')
+nabra.live._get = old_get
 prompts.clear()  # a recited ayah: the Quran card straight from live.quran, no answer call
 nabra.gemini = lambda parts, models, json_mode=False: prompts.append(json_mode) or '{"q": "Which surah is this from?", "topics": ["quran"], "search": "2:255"}'
 old_quran, nabra.live.quran = nabra.live.quran, lambda ref, heard="": f"quran {ref}"
@@ -293,15 +302,6 @@ assert answer.blocks("## Facts\n\n- **Tall** tower\n[image: Eiffel Tower]\nIt is
 # song card: the header line, then lyrics kept whole (a lyric that looks like markdown is not parsed)
 assert answer.blocks("[song: Tune | Band | https:// | https://music.youtube.com/watch?v=x]\n[lyrics]\n# la la\n[image: x]") == [
     ("song", ("Tune", "Band", "https://", "https://music.youtube.com/watch?v=x")), ("lyrics", "# la la\n[image: x]")]
-# a recitation: its mp3 and the chosen music app's link, two buttons
-assert answer.blocks("[song: Surah X | Y | https:// | https://a/1.mp3 https://open.spotify.com/search/x]")[0][1][3] == \
-    "https://a/1.mp3 https://open.spotify.com/search/x"
-old_load = nabra.live.config.load
-for app, start in (("spotify", "https://open.spotify.com/search/Maher%20Surah"), ("apple", "https://music.apple.com/search?term="),
-                   ("youtube", "https://music.youtube.com/search?q=")):
-    nabra.live.config.load = lambda app=app: {"music_app": app}
-    assert nabra.live.music_link("Maher Surah", find=False).startswith(start), app
-nabra.live.config.load = old_load
 assert answer.blocks("[match: Barcelona | https://a/b.png | Celta | https:// | LALIGA | Today | 11:30 PM Qatar time]") == [
     ("match", ("Barcelona", "https://a/b.png", "Celta", "https://", "LALIGA", "Today", "11:30 PM Qatar time"))]
 assert answer.blocks("[arabic: بِسْمِ ٱللَّهِ ۝١]") == [("arabic", "بِسْمِ ٱللَّهِ ۝١")]  # one flowing block, inline ayah signs
