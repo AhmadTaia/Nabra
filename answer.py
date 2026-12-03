@@ -305,7 +305,7 @@ def _bead_art(size):
     bw, bh = w * k, size * k
     W4, H4, pad = bw + 6 * k, bh + 6 * k, 3 * k
     shadow = Image.new("L", (W4, H4))
-    ImageDraw.Draw(shadow).rounded_rectangle((pad, pad + 2 * k, pad + bw, pad + bh + 2 * k), bw // 2, fill=95)
+    ImageDraw.Draw(shadow).rounded_rectangle((pad, pad + 2 * k, pad + bw, pad + bh + 2 * k), bw // 2, fill=60)
     out = Image.new("RGBA", (W4, H4))
     out.putalpha(shadow.filter(ImageFilter.GaussianBlur(1.5 * k)))
     x, y = np.linspace(-1, 1, bw)[None, :], np.linspace(0, 1, bh)[:, None]
@@ -315,7 +315,7 @@ def _bead_art(size):
     gloss = np.exp(-((x + 0.35) / 0.2) ** 2) * np.exp(-((y - 0.22) / 0.28) ** 2)  # the shine, upper left
     rgb = rgb + (255 - rgb) * (0.9 * gloss)[..., None]
     body = Image.new("L", (W4, H4))
-    ImageDraw.Draw(body).rounded_rectangle((pad, pad, pad + bw - 1, pad + bh - 1), bw // 2, fill=235)  # frosted: the glass shows through a little
+    ImageDraw.Draw(body).rounded_rectangle((pad, pad, pad + bw - 1, pad + bh - 1), bw // 2, fill=150)  # frosted: the glass shows through
     rim = Image.new("L", (W4, H4))
     ImageDraw.Draw(rim).rounded_rectangle((pad, pad, pad + bw - 1, pad + bh - 1), bw // 2, outline=150, width=k)
     face = Image.new("RGB", (W4, H4))
@@ -945,7 +945,7 @@ class Card:
 
     def _scroll(self, units):
         """Move the target by units of 24 px, then glide there (eased by time, ~60+ fps) instead of jumping. Past an
-        end the content gives a little, like a rubber band, and springs back."""
+        end the capsule squashes a little, like a rubber band, and springs back."""
         room, raw = max(0, self.bottom - H), self.target + units * 24 * S
         self.target = min(max(raw, 0), room)
         if raw != self.target:  # pushing past an end: give, but less the further it goes
@@ -964,7 +964,7 @@ class Card:
         ease = lambda cur, goal, rate: cur + (goal - cur) * (1 - math.exp(-dt * rate))  # same feel at any frame rate
         self.pos = self.target if abs(self.target - self.pos) < 0.5 else ease(self.pos, self.target, 16)
         self.over = 0.0 if abs(self.over) < 0.5 else ease(self.over, 0.0, 9)  # the spring back
-        step = round(self.pos + self.over) - self.offset
+        step = round(self.pos) - self.offset  # the content stops dead at an end: only the capsule gives (moving it shook the card)
         if step:
             # move the content items, not the view: scrolling the view makes Windows shift the whole picture, glass
             # too, before the glass is put back, so the text seemed to sink into the card
