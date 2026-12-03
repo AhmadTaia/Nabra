@@ -32,10 +32,10 @@ def box(x0, y0, x1, y1):
 
 
 W, H, L, R = px(480), px(640), 28, 452  # L/R: content edges, in 96-dpi px like every layout number below
-# white glass with a pinch of cream and a touch of silver; near-black warm text, soft champagne accents
-TEXT, MUTED, FAINT, LINK, ERR, OK = "#24221f", "#57534d", "#87827a", "#7d6a4c", "#b0443a", "#3f7a52"
-SILVER = "#87827a"  # the quiet italic "Restarting Nabra…" after Save
-BLUE, VIOLET, FOCUS = (104, 196, 240), (138, 126, 246), (176, 158, 124)  # FOCUS: the soft champagne field ring
+# the logo's colours: frosted white into silver, graphite controls, a touch of its golden light; near-black text
+TEXT, MUTED, FAINT, LINK, ERR, OK = "#1e1f22", "#4f5157", "#80838a", "#8a6d3b", "#b0443a", "#3f7a52"
+SILVER = "#80838a"  # the quiet italic "Restarting Nabra…" after Save
+BLUE, VIOLET, FOCUS = (104, 196, 240), (138, 126, 246), (150, 154, 164)  # FOCUS: the silver field ring
 MODIFIERS = {29, 42, 54, 56, 64, 91, 92}  # Ctrl, Shift, Alt, Win, and the Copilot key's extra 64: never a shortcut
 ESC, BACKSPACE = 1, 14  # Esc cancels a key pick; Backspace is Nabra's "erase last dictation" key
 KEY_NAMES = {110: "Copilot", 93: "Menu"}  # nicer than keyboard's names for these two
@@ -65,16 +65,20 @@ TAB_TRACK, SAVE = (L, 72, R, 106), (R - 116, 582, R, 618)
 
 
 def glass(x, y):
-    """Frosted glass: heavy blur, a warm ivory tint for dark text, a milky veil, soft white glows, fine grain."""
+    """Frosted glass: heavy blur, the logo's frosted white fading smoothly into silver (top left to bottom right) for
+    dark text, a hint of its golden light in the middle, a milky veil, soft white glows, fine grain."""
     raw = ImageGrab.grab((x, y, x + W, y + H))
     bg = raw.filter(ImageFilter.GaussianBlur(40 * S))
     luma = sum(bg.convert("L").getdata()) / (W * H * 255)
     bg = Image.blend(bg.convert("L").convert("RGB"), bg, 0.25)  # mostly neutral: the desktop's colours barely show
-    img = Image.blend(bg, Image.new("RGB", (W, H), (240, 239, 236)), 0.84 - 0.1 * luma).convert("RGBA")  # white, a pinch of cream
+    t = (np.linspace(0, 0.35, W)[None, :] + np.linspace(0, 0.65, H)[:, None]) ** 1.3  # diagonal, eased
+    top, bottom = np.array([251, 251, 252]), np.array([200, 202, 208])  # frosted white -> silver
+    tint = Image.fromarray((top + (bottom - top) * t[..., None]).astype(np.uint8), "RGB")
+    img = Image.blend(bg, tint, 0.86 - 0.08 * luma).convert("RGBA")
     glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(glow)
     d.ellipse((-W // 3, -H // 4, W // 2, H // 3), fill=(255, 255, 255, 34))
-    d.ellipse((W // 2, H // 2, W + W // 3, H + H // 5), fill=(238, 232, 222, 28))  # a faint warm glow
+    d.ellipse((W // 5, H // 3, W - W // 6, H - H // 4), fill=(255, 226, 170, 26))  # the logo's golden light, faint
     img = Image.alpha_composite(img, glow.filter(ImageFilter.GaussianBlur(70 * S)))
     fade = Image.linear_gradient("L").resize((W, H))
     veil = Image.new("RGBA", (W, H), (255, 255, 255, 0))
@@ -231,7 +235,7 @@ def toggle_art(pos, state=None):
     shadow.putalpha(shape((p, p + 2 * k, p + w, p + h + 2 * k), h // 2, 3 * k).point(lambda v: v * 50 // 255))
     img.alpha_composite(shadow)
     mix = lambda a, b: tuple(int(x + (y - x) * pos) for x, y in zip(a, b))  # off: warm grey, on: champagne
-    img.alpha_composite(shaded(mix((224, 224, 227), (214, 205, 188)), mix((206, 206, 211), (186, 175, 156)),
+    img.alpha_composite(shaded(mix((224, 225, 229), (78, 79, 84)), mix((206, 207, 213), (40, 41, 45)),  # on: graphite
                                shape(track, h // 2), 235))
     rim = Image.new("RGBA", size, (0, 0, 0, 0))
     ImageDraw.Draw(rim).rounded_rectangle(track, h // 2, outline=(255, 255, 255, int(110 + 90 * pos)),
@@ -576,7 +580,7 @@ class Settings:
     def shapes(self, layer):
         d = ImageDraw.Draw(layer)
 
-        def panel(b, fill, border, r=12, fill_rgb=(255, 255, 255), border_rgb=(168, 164, 158), width=1):
+        def panel(b, fill, border, r=12, fill_rgb=(255, 255, 255), border_rgb=(166, 169, 176), width=1):
             d.rounded_rectangle(box(*b), px(r), fill=(*fill_rgb, fill), outline=(*border_rgb, border),
                                 width=max(1, px(width)))
 
@@ -601,12 +605,12 @@ class Settings:
             if self.visible(e.tab, e.notion):
                 focused = self.top.focus_get() is e
                 hover = e.hot or bool(self.hover and self.hover[1][1] == e.box[1])  # field, or its Paste/Browse
-                d.rounded_rectangle(e.box, px(12), fill=(255, 253, 249, 235 if focused else 205),  # even colour
-                                    outline=(*FOCUS, 230) if focused else (168, 164, 158, 130 if hover else 80),
+                d.rounded_rectangle(e.box, px(12), fill=(255, 255, 255, 235 if focused else 205),  # even colour
+                                    outline=(*FOCUS, 230) if focused else (166, 169, 176, 130 if hover else 80),
                                     width=max(2, px(1.6)) if focused else max(1, px(1)))
         if self.tab == "start":
             for y, *_ in STEPS:
-                d.ellipse(box(L, y, L + 26, y + 26), fill=(255, 255, 255, 190), outline=(168, 164, 158, 120))
+                d.ellipse(box(L, y, L + 26, y + 26), fill=(255, 255, 255, 190), outline=(166, 169, 176, 120))
             button((R - 96, 170, R, 200))
             button((L, 388, L + 110, 420))
         elif self.tab == "keys":
@@ -623,7 +627,7 @@ class Settings:
             h, sat, v = self.color_hsv()
             cx, cy, rad = px(WHEEL_C[0]), px(WHEEL_C[1]), px(WHEEL_R)
             d.ellipse((cx - rad - px(5), cy - rad - px(5), cx + rad + px(5), cy + rad + px(5)),
-                      fill=(255, 255, 255, 120), outline=(168, 164, 158, 90))  # glass ring around the wheel
+                      fill=(255, 255, 255, 120), outline=(166, 169, 176, 90))  # glass ring around the wheel
             layer.alpha_composite(wheel_art(v), (cx - rad - 1, cy - rad - 1))
             mx, my = cx + math.cos(2 * math.pi * h) * sat * rad, cy - math.sin(2 * math.pi * h) * sat * rad
             d.ellipse((mx - px(10), my - px(9), mx + px(10), my + px(11)), fill=(0, 0, 0, 70))  # marker shadow
@@ -636,7 +640,7 @@ class Settings:
             track = Image.new("L", ramp.size)
             ImageDraw.Draw(track).rounded_rectangle((0, 0, ramp.width - 1, ramp.height - 1), px(4), fill=255)
             layer.paste(ramp, (x0, y - px(4)), track)
-            d.rounded_rectangle((x0, y - px(4), x1, y + px(4)), px(4), outline=(168, 164, 158, 110))
+            d.rounded_rectangle((x0, y - px(4), x1, y + px(4)), px(4), outline=(166, 169, 176, 110))
             kx = x0 + (x1 - x0) * (v - 0.2) / 0.8
             d.ellipse((kx - px(10), y - px(9), kx + px(10), y + px(11)), fill=(0, 0, 0, 70))
             d.ellipse((kx - px(9), y - px(9), kx + px(9), y + px(9)), fill=(250, 250, 252, 255),
@@ -655,7 +659,7 @@ class Settings:
         st = self.state(SAVE)
         x0, y0, x1, y1 = box(*SAVE)  # primary button: the same smooth glass as the chosen picker pill, a touch brighter
         layer.alpha_composite(capsule_art(x1 - x0, y1 - y0, 255 if st == "press" else 225 if st == "hover" else 200,
-                                          120, 30, 70, tint=(50, 48, 45)), (x0 - px(8), y0 - px(8)))  # deep graphite
+                                          120, 30, 70, tint=(38, 39, 43)), (x0 - px(8), y0 - px(8)))  # graphite, like the logo's dark half
 
     def picker(self, layer, key, track, segs, index):
         """A glass capsule track with a raised glass pill on the chosen item (it glides when the choice changes)."""
