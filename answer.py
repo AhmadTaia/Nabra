@@ -257,6 +257,29 @@ def _card_assets():
     return _CARD_MASK, _LOGO
 
 
+def _bead(size, lit):
+    """The scroll thumb: a slim glass bead (3 px wide), lit from the left and above, with a soft shadow under it."""
+    k, w = 4, max(3, int(3 * S))
+    W4, H4, pad = (w + 4) * k, (size + 4) * k, 2 * k
+    out = Image.new("RGBA", (W4, H4), (0, 0, 0, 0))
+    shadow = Image.new("L", (W4, H4))
+    ImageDraw.Draw(shadow).rounded_rectangle((pad, pad + k, pad + w * k, pad + size * k + k), w * k // 2, fill=90)
+    out.putalpha(shadow.filter(ImageFilter.GaussianBlur(k)))
+    body = Image.new("L", (W4, H4))
+    ImageDraw.Draw(body).rounded_rectangle((pad, pad, pad + w * k - 1, pad + size * k - 1), w * k // 2, fill=255)
+    across = Image.linear_gradient("L").rotate(90).resize((w * k, size * k))  # left bright, right darker: round
+    down = Image.linear_gradient("L").resize((w * k, size * k))  # a little brighter at the top
+    shade = ImageChops.add(ImageChops.invert(across).point(lambda v: 150 + v * 105 // 255), Image.new("L", across.size), 1)
+    shade = ImageChops.subtract(shade, down.point(lambda v: v * 40 // 255))
+    glass = Image.merge("RGBA", (shade, shade, shade.point(lambda v: min(255, v + 6)),
+                                 Image.new("L", shade.size, 230 if lit else 150)))
+    layer = Image.new("RGBA", (W4, H4), (0, 0, 0, 0))
+    layer.paste(glass, (pad, pad))
+    layer.putalpha(ImageChops.multiply(layer.getchannel("A"), body))
+    out = Image.alpha_composite(Image.merge("RGBA", (*Image.new("RGB", (W4, H4)).split(), out.getchannel("A"))), layer)
+    return out.resize((W4 // k, H4 // k), Image.LANCZOS)
+
+
 def _fit(font, text, width):
     """text, trimmed with '…' until it fits width pixels in font."""
     if font.measure(text) <= width:
@@ -357,7 +380,7 @@ class Card:
             self.fade_items[top_edge] = item
             self.fixed.append((item, 0, 0 if top_edge else H - fh))
         self.thumbs, self.thumb_lit = {}, False  # the scroll thumb: a thin frosted pill, brighter while moving
-        self.thumb = c.create_image(W - int(7 * S), 0, anchor="ne", state="hidden", tags=("fade",))
+        self.thumb = c.create_image(W - int(8 * S), 0, anchor="ne", state="hidden", tags=("fade",))
         self.fixed.append((close, W - PAD, PAD))
         self.close_item, self.bottom = close, y + PAD
         c.tag_raise("fade")
@@ -780,17 +803,14 @@ class Card:
             self.c.itemconfigure(item, image=self.fade_levels[top_edge][min(8, max(0, round(8 * under / self.fade_h[top_edge])))])
         if not room:
             return self.c.itemconfigure(self.thumb, state="hidden")
-        track = H - 2 * int(16 * S)
-        size = max(int(36 * S), int(track * H / self.bottom))
+        track = H - 2 * int(20 * S)
+        size = int(min(max(28 * S, track * H / self.bottom), 64 * S))  # a short bead, not a long bar
         key = (size, lit)
-        if key not in self.thumbs:  # drawn at 4x, scaled down: a smooth pill
-            w4, h4 = int(4 * S) * 4, size * 4
-            pill = Image.new("RGBA", (w4, h4), (255, 255, 255, 0))
-            ImageDraw.Draw(pill).rounded_rectangle((0, 0, w4 - 1, h4 - 1), w4 // 2, fill=(255, 255, 255, 150 if lit else 70))
-            self.thumbs[key] = ImageTk.PhotoImage(pill.resize((w4 // 4, size), Image.LANCZOS), master=self.top)
-        y = int(16 * S) + (track - size) * self.offset / room
+        if key not in self.thumbs:
+            self.thumbs[key] = ImageTk.PhotoImage(_bead(size, lit), master=self.top)
+        y = int(20 * S) + (track - size) * self.offset / room
         self.c.itemconfigure(self.thumb, image=self.thumbs[key], state="normal")
-        self.c.coords(self.thumb, W - int(7 * S), y)
+        self.c.coords(self.thumb, W - int(8 * S), y)
 
     def _open(self, url):
         self.keep = True  # the browser takes focus: stay open so more sources can be checked (Esc or ✕ closes)
