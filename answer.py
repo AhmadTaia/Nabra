@@ -330,6 +330,8 @@ class Card:
         self.photos = [ImageTk.PhotoImage(glass, master=root)]  # keep references: Tk drops images that are collected
         self.top = self._win = top = tk.Toplevel(root)
         top.overrideredirect(True)
+        effects.see_through(top, top)
+        top.attributes("-alpha", 0.0)  # hidden until its first frame is drawn: no grey or black flash
         top.attributes("-topmost", True)
         top.geometry(f"{W}x{H}+{x}+{y}")
         top.update_idletasks()  # Tk makes the real window only now; before this the handle is not the card
@@ -432,7 +434,59 @@ class Card:
             top.bind(key, lambda e, n=n: self._scroll(n))
         top.bind("<Escape>", lambda e: self.close())
         top.focus_force()  # takes focus so the wheel and Esc reach it
+        self.bloom = None
+        if not reuse:  # a streamed answer swapping to its full card is already open: no second entrance
+            self._bloom(glass)
+        else:
+            top.attributes("-alpha", 1.0)
         top.after(300, lambda: top.bind("<FocusOut>", lambda e: self.keep or self.close()))  # click anywhere else closes it
+
+    def _bloom(self, glass, duration=0.7):
+        """Entrance, the close in reverse: the orb fades in turning, then blooms open, a ring of light widening
+        from it over frosted glass, and the frost clears off the answer. A see-through layer over the real card:
+        KEY pixels outside the ring show the desktop, the frost inside thins until the text shows through."""
+        c, top = self.c, self.top
+        effects.see_through(top, c)
+        logo = _card_assets()[1]
+        orb, cx, cy, reach = int(72 * S), W // 2, H // 2, math.hypot(W, H) / 2 + 4
+        logo = logo.resize((orb * 2, orb * 2), Image.LANCZOS)
+        key, frost = Image.new("RGBA", (W, H), effects.KEY + (255,)), glass.convert("RGB")
+        ease = lambda x: (lambda e: e * e * e * (e * (6 * e - 15) + 10))(min(max(x, 0.0), 1.0))  # smootherstep
+        self.bloom, t0 = c.create_image(0, 0, anchor="nw"), time.perf_counter()
+        effects.fine_timer(True)
+
+        def frame():
+            t = (time.perf_counter() - t0) / duration
+            if not self.top or t >= 1:
+                c.delete(self.bloom)
+                self.bloom = None
+                return effects.fine_timer(False)
+            r = reach * ease((t - 0.12) / 0.6)
+            hole = Image.new("L", (W, H))
+            ImageDraw.Draw(hole).ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
+            veil = frost.copy()
+            veil.putalpha(int(255 * (1 - ease((t - 0.42) / 0.5))))  # the frost lifts off the text
+            out = Image.composite(veil, key, hole)
+            if 0 < r < reach:  # the ring of light on the bloom's edge, dimming as it widens
+                ImageDraw.Draw(out).ellipse((cx - r, cy - r, cx + r, cy + r), width=max(2, int(2.5 * S)),
+                                            outline=(255, 255, 255, int(230 * (1 - r / reach) ** 0.7)))
+            # the orb grows in at full strength (a faint one would blend with the see-through key into a dark smudge)
+            # and only fades once the glass is behind it
+            shown = 1 - ease((t - 0.3) / 0.2)
+            if shown > 0.01:
+                d = max(2, int(orb * (0.25 + 0.95 * ease(t / 0.4))))
+                o = logo.rotate(-140 * (1 - t), Image.BICUBIC).resize((d, d), Image.BILINEAR)
+                o.putalpha(o.getchannel("A").point(lambda v: int(v * shown)))
+                out.alpha_composite(o, (cx - d // 2, cy - d // 2))
+            self.bloom_photo = ImageTk.PhotoImage(out, master=top)
+            c.itemconfigure(self.bloom, image=self.bloom_photo)
+            c.coords(self.bloom, 0, c.canvasy(0))  # stays over the view, even if it is scrolled already
+            c.tag_raise(self.bloom)
+            if top.attributes("-alpha") < 1:  # the first frame: paint it, then show the window
+                top.update_idletasks()
+                top.attributes("-alpha", 1.0)
+            top.after(1, frame)
+        frame()
 
     def _text(self, text, y, font, fill, tags=()):
         item = self.c.create_text(PAD, y, text=text, font=font, fill=fill, width=W - 2 * PAD, anchor="nw", tags=tags)
