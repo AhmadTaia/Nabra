@@ -346,7 +346,8 @@ ROUTE_PROMPT = (
     "or source lines; never religious phrases like inshallah unless asked."
 )
 ANSWER_PROMPT = (
-    "Today is {today}. Answer the user's question like a smart, friendly assistant: correct, clear and short.\n"
+    "Today is {today}. Answer the user's question like a smart, friendly assistant: correct, clear and short. "
+    "Start with the direct answer in one sentence, then only the details that matter.\n"
     "LIVE DATA below was fetched seconds ago. It is newer than your training and overrides anything you remember; "
     "never contradict it. If it does not cover the question, answer from memory and say it may be out of date.\n"
     "Formatting: football league tables, top scorers, assists and F1 standings are drawn by the card itself as "
@@ -355,10 +356,17 @@ ANSWER_PROMPT = (
     "most 4 short columns. Prayer times as a "
     "2-column table. Weather: one line for now, then a short table for the next days. News: '- ' bullets, one "
     "line each. Use '## ' headings only to separate several tables. No intro sentence before a table. "
+    "Pieces of LIVE DATA are numbered like [3]: right after a fact taken from one, cite its number in square "
+    "brackets, e.g. \"PSG won 4-3 on penalties [7].\" Cite only numbers that appear in LIVE DATA; never invent one. "
     "No pictures or source lines (the card adds them). Never add religious phrases like inshallah "
     "or mashallah unless asked.\n\n"
     "Question: {q}\n\nLIVE DATA:\n{data}"
 )  # Sources come from live.py's links (real pages), not from the model.
+
+
+def sup(n):
+    """3 -> '³': citation numbers as the card shows them."""
+    return str(n).translate(str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹"))
 
 
 def warm_cards():
@@ -413,7 +421,9 @@ def ask(audio):
     text = (str(route.get("answer") or "").strip() if not route.get("topics") else "") or hedged(  # timeless: answered in the 1st call
         [{"text": ANSWER_PROMPT.format(today=today, q=q, data=data or "(none needed)")}], ASK_MODELS)
     first, _, rest = text.partition("\n")  # the picture goes right under the first line, as the model used to put it
-    extra = "".join(f"\n[source: {x}]" for x in sources) + "".join(f"\n[link: {t} | {u}]" for t, u in links)
+    cited = [k for k in range(1, len(links) + 1) if f"[{k}]" in text or re.search(rf"\[[\d, ]*\b{k}\b[\d, ]*\]", text)]
+    extra = ("".join(f"\n[link: {sup(k)}  {links[k - 1][0]} | {links[k - 1][1]}]" for k in cited) if cited  # cited pages
+             else "".join(f"\n[source: {x}]" for x in sources) + "".join(f"\n[link: {t} | {u}]" for t, u in links))
     body = (text if not image else f"[image: {image}]\n{text}" if first.lstrip().startswith("|")  # never split a table
             else f"{first}\n[image: {image}]\n{rest}")
     return q, body.rstrip() + extra, panels

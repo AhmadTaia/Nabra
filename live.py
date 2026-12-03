@@ -372,22 +372,42 @@ def song(query):
 
 
 def news(query):
+    """Google News headlines with their outlet, date and summary; each numbered [#k] so the answer can cite it."""
     url = ("https://news.google.com/rss/search?" + urllib.parse.urlencode({"q": query}) + "&" if query
            else "https://news.google.com/rss?") + "hl=en-US&gl=US&ceid=US:en"
-    items = list(ET.fromstring(_get(url)).iter("item"))[:10]
-    text = f"Latest news headlines{' for ' + repr(query) if query else ''}, live from Google News:\n" + "\n".join(
-        f"- {i.findtext('title')} ({i.findtext('pubDate')})" for i in items)
-    return text, [(i.findtext("title"), i.findtext("link")) for i in items[:3]]
+    items = list(ET.fromstring(_get(url)).iter("item"))[:6]
+    lines = []
+    for k, it in enumerate(items, 1):
+        summary = re.sub(r"<[^>]+>|&nbsp;", " ", it.findtext("description") or "")
+        summary = re.sub(r"\s+", " ", html_lib.unescape(summary)).strip()
+        lines.append(f"[#{k}] {it.findtext('title')} ({it.findtext('pubDate')})"
+                     + (f": {summary[:220]}" if summary and not summary.startswith(it.findtext("title")[:40]) else ""))  # often just the headline again
+    text = f"Latest news{' for ' + repr(query) if query else ''}, live from Google News:\n" + "\n".join(lines)
+    return text, [(it.findtext("title"), it.findtext("link")) for it in items]
 
 
 def wiki(query):
-    """Intros of the top 3 matching articles: the 1st is often a general page, the answer sits in e.g. '2026 ... final'."""
+    """The top 3 matching articles' intros, and from the best one the paragraphs that match the question most
+    (the answer is often deep in the article, not in its intro); each article numbered [#k] so the answer can cite it."""
     pages = _json("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
         "action": "query", "generator": "search", "gsrsearch": query, "gsrlimit": 3, "prop": "extracts|info",
         "exintro": 1, "explaintext": 1, "exlimit": 3, "inprop": "url", "format": "json"}))["query"]["pages"].values()
     pages = sorted(pages, key=lambda p: p.get("index", 0))
-    text = "\n\n".join(f"Wikipedia article '{p['title']}' (current version, intro):\n{p.get('extract', '')[:1500]}" for p in pages)
-    return text, [(p["title"] + " · Wikipedia", p["fullurl"]) for p in pages[:2]]
+    deep = ""
+    if pages:
+        try:
+            full = next(iter(_json("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
+                "action": "query", "prop": "extracts", "explaintext": 1, "titles": pages[0]["title"],
+                "format": "json"}))["query"]["pages"].values())).get("extract", "")
+            words = {w for w in re.findall(r"\w{4,}", query.lower())}
+            paras = [x.strip() for x in full.split("\n") if len(x.strip()) > 80][1:]
+            best = sorted(paras, key=lambda x: -len(words & set(re.findall(r"\w{4,}", x.lower()))))[:3]
+            deep = "".join(f"\n{x[:700]}" for x in best if words & set(re.findall(r"\w{4,}", x.lower())))
+        except Exception as e:  # the intros still answer most questions
+            print("wiki detail failed:", e)
+    text = "\n\n".join(f"[#{k}] Wikipedia article '{p['title']}' (current version):\n{p.get('extract', '')[:1200]}"
+                       + (f"\nMore from this article:{deep}" if k == 1 and deep else "") for k, p in enumerate(pages, 1))
+    return text, [(p["title"] + " · Wikipedia", p["fullurl"]) for p in pages]
 
 
 def gather(topics, search="", place=""):
@@ -411,7 +431,8 @@ def gather(topics, search="", place=""):
         for name, f in futures:
             try:
                 text, more, *panel = f.result()
-                texts.append(text)
+                base = len(links)  # [#k] in a source's text -> its place in the one numbered list of links
+                texts.append(re.sub(r"\[#(\d+)\]", lambda m: f"[{base + int(m[1])}]", text))
                 links += more
                 panels += panel
             except Exception as e:

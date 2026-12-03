@@ -235,6 +235,15 @@ assert nabra.ask(np.zeros(RATE, np.float32)) == ("", "", [])  # nothing asked: n
 prompts.clear()
 nabra.gemini = lambda parts, models, json_mode=False: prompts.append(json_mode) or '{"q": "What is pi?", "topics": [], "answer": "About 3.14."}'
 assert nabra.ask(np.zeros(RATE, np.float32))[1].startswith("About 3.14.") and prompts == [True]  # timeless: one call, no answer call
+# citations: only the cited live pages are listed, numbered as in the text; the card draws [n] as superscripts
+nabra.gemini = lambda parts, models, json_mode=False: ('{"q": "Who won?", "topics": ["web"], "sources": ["X"]}' if json_mode
+                                                       else "PSG won [2], on penalties [1, 2].")
+gather_before = nabra.live.gather
+nabra.live.gather = lambda topics, search, place: ("[1] a\n[2] b", [("A", "https://a.example"), ("B", "https://b.example"), ("C", "https://c.example")], [])
+body = nabra.ask(np.zeros(RATE, np.float32))[1]
+nabra.live.gather = gather_before
+assert body.endswith("[link: ¹  A | https://a.example]\n[link: ²  B | https://b.example]") and "C |" not in body and "[source:" not in body
+assert nabra.answer.blocks("PSG won [2], on penalties [1, 2].")[0] == ("p", "PSG won², on penalties¹ ².")
 import time as _t
 calls = []
 def slow_first(*a, **k):  # Gemini sitting on the first request: the hedged second one should win

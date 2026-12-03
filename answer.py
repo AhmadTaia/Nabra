@@ -8,6 +8,7 @@ import tkinter.font as tkfont
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 
+import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageGrab, ImageTk
 
 from live import _get, _json, scores  # one HTTP helper and user agent for every lookup; today's football scores
@@ -15,7 +16,7 @@ from pill import S  # the process is DPI-aware (pill.py): sizes are in real pixe
 import effects
 
 W, H, PAD, RADIUS = int(440 * S), int(600 * S), int(28 * S), int(34 * S)
-TEXT, MUTED, LINK = "#ffffff", "#d4d4da", "#e9e9f0"  # crisp white text, softer silver for the question, pale links
+TEXT, MUTED, LINK = "#1e1f22", "#55585e", "#2c2f35"  # crisp white text, softer silver for the question, pale links
 # Manrope (fonts/, OFL), loaded for this process only; Windows lists each weight of the variable font as a family.
 # Windows 11's own font if it is missing (Geist came out thin and blotchy in Tk's GDI text)
 _MANROPE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "Manrope.ttf")
@@ -23,6 +24,8 @@ if os.path.exists(_MANROPE) and ctypes.windll.gdi32.AddFontResourceExW(_MANROPE,
     FONT, SEMI, SERIF = "Manrope", "Manrope SemiBold", "Manrope SemiBold"
 else:
     FONT, SEMI, SERIF = "Segoe UI Variable Text", "Segoe UI Variable Text Semibold", "Segoe UI Variable Display Semib"
+SUPERSCRIPT_DIGITS = "⁰¹²³⁴⁵⁶⁷⁸⁹"
+SUPERSCRIPT = str.maketrans("0123456789", SUPERSCRIPT_DIGITS)  # citations [3] are drawn as ³
 IMAGE_LINE = re.compile(r"^\[image:\s*(.+?)\]$", re.IGNORECASE)
 SOURCE_LINE = re.compile(r"^\[source:\s*(.+?)\]$", re.IGNORECASE)  # resolved to a real page by source()
 SONG_LINE = re.compile(r"^\[song:\s*(.+?)\s*\|\s*(.*?)\s*\|\s*(https://\S*)\s*\|\s*(https://\S+)\]$")  # live.song
@@ -78,6 +81,8 @@ def blocks(text):
             out.append(("img", img.group(1)))
             continue
         line = re.sub(r"\*\*|__|`", "", line)  # bold/code markers: a canvas line has one style
+        line = re.sub(r"\s*\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]", lambda m: "".join(  # citations [3] or [3, 5] -> ³ ⁵
+            " " * (i > 0) + n.strip().translate(SUPERSCRIPT) for i, n in enumerate(m[1].split(","))), line)
         if line.startswith("#"):
             out.append(("h", line.lstrip("#").strip()))
         elif re.match(r"^[-*•]\s+", line):
@@ -223,9 +228,12 @@ def _glass(x, y):
     raw = ImageGrab.grab((x, y, x + W, y + H))
     bg = raw.filter(ImageFilter.GaussianBlur(26 * S))
     luma = sum(bg.convert("L").getdata()) / (W * H * 255)
-    # silver frost: mostly grey (the desktop's colours barely show), a neutral tint so the white text stays readable
-    bg = Image.blend(bg.convert("L").convert("RGB"), bg, 0.35)
-    card = Image.blend(bg, Image.new("RGB", (W, H), (44, 44, 48)), 0.45 + 0.3 * luma).convert("RGBA")
+    # the logo's colours, as in settings: frosted white fading into silver (top left to bottom right), for dark text
+    bg = Image.blend(bg.convert("L").convert("RGB"), bg, 0.25)
+    t = (np.linspace(0, 0.35, W)[None, :] + np.linspace(0, 0.65, H)[:, None]) ** 1.3
+    top, bottom = np.array([251, 251, 252]), np.array([200, 202, 208])
+    tint = Image.fromarray((top + (bottom - top) * t[..., None]).astype(np.uint8), "RGB")
+    card = Image.blend(bg, tint, 0.86 - 0.08 * luma).convert("RGBA")
     veil = Image.new("RGBA", (W, H), (255, 255, 255, 0))
     veil.putalpha(Image.linear_gradient("L").resize((W, H)).point(lambda v: 40 - v * 20 // 255))  # milky
     card = Image.alpha_composite(card, veil)
@@ -269,8 +277,8 @@ def _bead(size, lit):
     ImageDraw.Draw(body).rounded_rectangle((pad, pad, pad + w * k - 1, pad + size * k - 1), w * k // 2, fill=255)
     across = Image.linear_gradient("L").rotate(90).resize((w * k, size * k))  # left bright, right darker: round
     down = Image.linear_gradient("L").resize((w * k, size * k))  # a little brighter at the top
-    shade = ImageChops.add(ImageChops.invert(across).point(lambda v: 150 + v * 105 // 255), Image.new("L", across.size), 1)
-    shade = ImageChops.subtract(shade, down.point(lambda v: v * 40 // 255))
+    shade = ImageChops.add(ImageChops.invert(across).point(lambda v: 40 + v * 70 // 255), Image.new("L", across.size), 1)  # graphite
+    shade = ImageChops.subtract(shade, down.point(lambda v: v * 20 // 255))
     glass = Image.merge("RGBA", (shade, shade, shade.point(lambda v: min(255, v + 6)),
                                  Image.new("L", shade.size, 230 if lit else 150)))
     layer = Image.new("RGBA", (W4, H4), (0, 0, 0, 0))
@@ -341,9 +349,10 @@ class Card:
             elif kind == "link":
                 if not sources:  # one small heading above the first link
                     sources = True
-                    y = self._text("Sources to fact-check", y + 10 * S, (SEMI, 10), MUTED) + 8 * S
+                    y = self._text("Sources", y + 10 * S, (SEMI, 10), MUTED) + 8 * S
                 title, url = value
-                item = c.create_text(PAD, y, text="↗  " + title, font=(FONT, 12, "underline"),
+                cited = title[:1] in SUPERSCRIPT_DIGITS  # a cited page starts with its number, as in the text
+                item = c.create_text(PAD, y, text=title if cited else "↗  " + title, font=(FONT, 12, "underline"),
                                      fill=LINK, width=width, anchor="nw")
                 c.tag_bind(item, "<Button-1>", lambda e, u=url: self._open(u))
                 c.tag_bind(item, "<Enter>", lambda e: c.config(cursor="hand2"))
@@ -407,11 +416,11 @@ class Card:
         big = Image.new("RGBA", (d * k, d * k))
         draw, c0, r = ImageDraw.Draw(big), d * k / 2, d * k / 2 - 2 * k
         for turn in (0, 45):
-            draw.regular_polygon((c0, c0, r), 4, rotation=turn, fill=(255, 255, 255, 46))
+            draw.regular_polygon((c0, c0, r), 4, rotation=turn, fill=(255, 255, 255, 170))
         for turn in (0, 45):  # rims after both fills, so neither square's fill covers the other's edge
-            draw.regular_polygon((c0, c0, r), 4, rotation=turn, outline=(255, 255, 255, 170), width=k)
-        draw.ellipse((c0 - r * 0.62, c0 - r * 0.62, c0 + r * 0.62, c0 + r * 0.62), fill=(255, 255, 255, 40),
-                     outline=(255, 255, 255, 150), width=k)
+            draw.regular_polygon((c0, c0, r), 4, rotation=turn, outline=(120, 124, 132, 170), width=k)
+        draw.ellipse((c0 - r * 0.62, c0 - r * 0.62, c0 + r * 0.62, c0 + r * 0.62), fill=(255, 255, 255, 120),
+                     outline=(120, 124, 132, 150), width=k)
         self.photos.append(ImageTk.PhotoImage(big.resize((d, d), Image.LANCZOS), master=self.top))
         self.c.create_image(W / 2, y + d / 2, image=self.photos[-1])
         digits = str(number).translate(str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩"))
@@ -583,6 +592,7 @@ class Card:
         (bright top edge fading to a faint bottom one). Drawn 3x and shrunk (anti-aliased); the shadow hangs
         a few px below h. Tk blends the alpha onto what is under it, so the blurred background shows through."""
         key = (w, h, alpha, radius, shadow)
+        alpha = min(255, 90 + alpha * 2)  # on the white glass a frosted shape needs more body to show
         if key not in self.pills:
             k, drop = 3, int(5 * S) if shadow else 0
             size, box = (w * k, (h + drop) * k), (0, 0, w * k - 1, h * k - 1)
@@ -693,7 +703,7 @@ class Card:
         for i, r in enumerate(rows):
             mid = y + h / 2
             c.create_image(PAD, y, image=self._glass_pill(W - 2 * PAD, h, 46, int(14 * S)), anchor="nw", tags=tags)
-            rank_color = (("#9fd0ff" if i < 4 else "#ff9f9f" if i >= len(rows) - 3 else MUTED)
+            rank_color = (("#2f6fb5" if i < 4 else "#c0443a" if i >= len(rows) - 3 else MUTED)
                           if self.pick[1] == "Table" else MUTED)  # table: Champions League places blue, relegation red
             c.create_text(PAD + int(30 * S), mid, text=r["rank"], font=(SEMI, 11),
                           fill=rank_color, anchor="e", tags=tags)
