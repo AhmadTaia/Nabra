@@ -78,35 +78,35 @@ def animate_close(top, canvas, bg_item, mask, logo_img, radius, scale, duration=
             return done()
         out = key.copy()
         mid = (w // 2, h // 2)  # the orb the pane becomes, in the middle of where the window was
-        if t < 0.74:
-            sweep = min(t / 0.3, 1.0)  # light crosses the glass first
-            img = card
-            if sweep < 1:
-                shine = Image.new("L", (w, h))
-                shine.paste(band, (int(-band.width + (w + band.width) * (1 - (1 - sweep) ** 2)), (h - band.height) // 2))
-                img = Image.composite(white, card, ImageChops.multiply(shine, mask).point(lambda v: v * 80 // 255))
-            e = min(max((t - 0.14) / 0.6, 0.0), 1.0)
-            e = e * e * e * (e * (6 * e - 15) + 10)  # smootherstep: no jolt at either end
-            cw, ch = int(w + (orb - w) * e), int(h + (orb - h) * e)
-            r = radius + (min(cw, ch) / 2 - radius) * min(1.0, e * 1.3)  # corners round into a circle
-            shape = Image.new("L", (cw, ch))
-            ImageDraw.Draw(shape).rounded_rectangle((0, 0, cw - 1, ch - 1), int(r), fill=255)
-            body = shrunk(img, (cw, ch))
-            if e > 0.01:  # frosting over as it gathers (blended at the shrunk size: cheaper every frame)
-                body = Image.blend(body, shrunk(frost, (cw, ch)), min(1.0, e * 1.5))
-            if e > 0.5:  # the last stretch: the frosted pane becomes the orb, which turns into place
-                k = (e - 0.5) / 0.5
-                n = max(cw, ch)
-                o, a = orb_img(n, 120 * (1 - k), k)
-                cut = ((n - cw) // 2, (n - ch) // 2, (n - cw) // 2 + cw, (n - ch) // 2 + ch)  # centred in pane
-                body = Image.composite(o.crop(cut), body, a.crop(cut))
-            out.paste(body, (mid[0] - cw // 2, mid[1] - ch // 2), shape)
-        else:
-            k = (t - 0.74) / 0.26
-            d = int(orb * (1 - 0.25 * k))
-            o, a = orb_img(d, -30 * k)  # keeps turning a little as it fades
-            out.paste(o, (mid[0] - d // 2, mid[1] - d // 2), a)
-            top.attributes("-alpha", max(0.0, 1 - k) ** 1.5)
+        sweep = min(t / 0.3, 1.0)  # light crosses the glass first
+        img = card
+        if sweep < 1:
+            shine = Image.new("L", (w, h))
+            shine.paste(band, (int(-band.width + (w + band.width) * (1 - (1 - sweep) ** 2)), (h - band.height) // 2))
+            img = Image.composite(white, card, ImageChops.multiply(shine, mask).point(lambda v: v * 80 // 255))
+        # one unbroken move from pane to small orb (smootherstep: no jolt at either end); the shrink, the orb's turn
+        # and the fade overlap, so nothing stops and starts again (two phases made a visible halt mid-way)
+        e = min(max((t - 0.12) / 0.88, 0.0), 1.0)
+        e = e * e * e * (e * (6 * e - 15) + 10)
+        end = int(orb * 0.75)
+        cw, ch = int(w + (end - w) * e), int(h + (end - h) * e)
+        r = radius + (min(cw, ch) / 2 - radius) * min(1.0, e * 1.3)  # corners round into a circle
+        shape = Image.new("L", (cw, ch))
+        ImageDraw.Draw(shape).rounded_rectangle((0, 0, cw - 1, ch - 1), int(r), fill=255)
+        body = shrunk(img, (cw, ch))
+        if e > 0.01:  # frosting over as it gathers (blended at the shrunk size: cheaper every frame)
+            body = Image.blend(body, shrunk(frost, (cw, ch)), min(1.0, e * 1.5))
+        if e > 0.45:  # the frosted pane becomes the orb, which turns into place
+            k = min((e - 0.45) / 0.4, 1.0)
+            k = k * k * (3 - 2 * k)
+            n = max(cw, ch)
+            o, a = orb_img(n, 150 * (1 - e), k)
+            cut = ((n - cw) // 2, (n - ch) // 2, (n - cw) // 2 + cw, (n - ch) // 2 + ch)  # centred in pane
+            body = Image.composite(o.crop(cut), body, a.crop(cut))
+        out.paste(body, (mid[0] - cw // 2, mid[1] - ch // 2), shape)
+        if t > 0.7:  # fades while it is still gathering
+            f = (t - 0.7) / 0.3
+            top.attributes("-alpha", 1 - f * f * (3 - 2 * f))
         photo = ImageTk.PhotoImage(out, master=top)
         if on_photo:
             on_photo(photo)
