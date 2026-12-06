@@ -462,6 +462,20 @@ def warm_cards():
         time.sleep(3)  # spaced out: a burst of Wikipedia lookups gets refused (429)
 
 
+_prev_ask = {"q": "", "a": "", "time": 0.0}  # the last question and answer, so a follow-up needn't repeat it
+FOLLOW_UP_SECS = 600  # older than 10 min: a new topic
+
+
+def follow_up_part():
+    """The last ask as context for the route call, or None if there is none recent."""
+    if not _prev_ask["q"] or time.time() - _prev_ask["time"] > FOLLOW_UP_SECS:
+        return None
+    return {"text": f"Earlier the user asked: {_prev_ask['q']!r}, and was answered: {_prev_ask['a']!r}. If this "
+                    "recording is a follow-up to that (e.g. \"how old is he?\", \"and last year?\", \"what about "
+                    "Madrid?\"), write q, search and image for the full standalone question, with the names filled "
+                    "in. If it is a new question, ignore the earlier one."}
+
+
 def ask(audio, stream=False):
     """Alt+Copilot: the spoken question -> (question, answer text with [link: ...] lines, league panels for the card);
     ('', '', []) if none.
@@ -471,7 +485,9 @@ def ask(audio, stream=False):
         return "", "", []
     today = datetime.date.today().strftime("%A %d %B %Y")
     # 2 racing from the start: this call is on the critical path and Gemini's lite lane is fast or very slow, at random
-    raw = hedged([_audio_part(audio), {"text": ROUTE_PROMPT.format(today=today)}], ASK_MODELS, json_mode=True, start=2)
+    context = follow_up_part()
+    raw = hedged([_audio_part(audio), *[context] * bool(context), {"text": ROUTE_PROMPT.format(today=today)}],
+                 ASK_MODELS, json_mode=True, start=2)
     try:
         route = json.loads(raw)
     except json.JSONDecodeError:  # the model sometimes writes a broken \u escape (seen for "Barça"): drop it, retry
@@ -480,6 +496,7 @@ def ask(audio, stream=False):
     if not q:
         print("no question heard:", raw[:200])  # to see why an ask came back empty
         return "", "", []
+    _prev_ask.update(q=q, a="", time=time.time())  # cards with no written answer still count as the last topic
     if "song" in (route.get("topics") or []) and route.get("search"):  # cover, artist, lyrics, play button: no 2nd call
         return q, live.song(str(route["search"])), []
     ref = re.fullmatch(r"\s*(\d{1,3})(?::(\d{1,3}))?\s*", str(route.get("search") or ""))
@@ -508,6 +525,7 @@ def ask(audio, stream=False):
     cited = [k for k in range(1, len(links) + 1) if f"[{k}]" in text or re.search(rf"\[[\d, ]*\b{k}\b[\d, ]*\]", text)]
     extra = ("".join(f"\n[link: {sup(k)}  {links[k - 1][0]} | {links[k - 1][1]}]" for k in cited) if cited  # cited pages
              else "".join(f"\n[source: {x}]" for x in sources) + "".join(f"\n[link: {t} | {u}]" for t, u in links))
+    _prev_ask["a"] = text[:600]  # enough to know who "he" or "they" is, small enough to keep the call fast
     body = f"[image: {image}]\n{text}" if image else text  # the picture on top, where the streamed card shows it
     return q, body.rstrip() + extra, panels
 

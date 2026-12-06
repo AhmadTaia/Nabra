@@ -235,6 +235,15 @@ assert nabra.ask(np.zeros(RATE, np.float32)) == ("", "", [])  # nothing asked: n
 prompts.clear()
 nabra.gemini = lambda parts, models, json_mode=False: prompts.append(json_mode) or '{"q": "What is pi?", "topics": [], "answer": "About 3.14."}'
 assert nabra.ask(np.zeros(RATE, np.float32))[1].startswith("About 3.14.") and set(prompts) == {True}  # timeless: no answer call (the route call races 2 models)
+# follow-ups: the last question and answer ride along with the next route call, for 10 minutes
+seen = []
+nabra.gemini = lambda parts, models, json_mode=False: seen.append(str(parts)) or '{"q": "How many digits?", "topics": [], "answer": "Infinite."}'
+nabra.ask(np.zeros(RATE, np.float32))
+assert "What is pi?" in seen[0] and "About 3.14." in seen[0]
+nabra._prev_ask["time"] -= nabra.FOLLOW_UP_SECS + 1
+seen.clear()
+nabra.ask(np.zeros(RATE, np.float32))
+assert "How many digits?" not in seen[0]  # stale: a new topic
 # citations: only the cited live pages are listed, numbered as in the text; the card draws [n] as superscripts
 nabra.gemini = lambda parts, models, json_mode=False: ('{"q": "Who won?", "topics": ["web"], "sources": ["X"]}' if json_mode
                                                        else "PSG won [2], on penalties [1, 2].")
