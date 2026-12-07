@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nabra's Microsoft Store package. package.py fills in {NAME}, {PUBLISHER}, {PUBLISHER_NAME} (from store.json,
+     the values Partner Center shows under Product identity) and {VERSION}. -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+         xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap uap10 desktop rescap">
+  <Identity Name="{NAME}" Publisher="{PUBLISHER}" Version="{VERSION}" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>Nabra</DisplayName>
+    <PublisherDisplayName>{PUBLISHER_NAME}</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Applications>
+    <Application Id="Nabra" Executable="Nabra.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Nabra" Description="Hold a key, talk, and your words are typed. Notes and an AI helper too."
+                          BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png"
+                          Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <desktop:Extension Category="windows.startupTask" Executable="Nabra.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="NabraStartup" Enabled="true" DisplayName="Nabra" />
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+    <Application Id="NabraSettings" Executable="Nabra.exe" EntryPoint="Windows.FullTrustApplication" uap10:Parameters="--settings">
+      <uap:VisualElements DisplayName="Nabra Settings" Description="Nabra's key, shortcuts, look and notes."
+                          BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png"
+                          Square44x44Logo="Assets\Square44x44Logo.png" />
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <DeviceCapability Name="microphone" />
+  </Capabilities>
+</Package>

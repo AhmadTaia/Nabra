@@ -361,14 +361,14 @@ with tempfile.TemporaryDirectory() as d:
 config.play("off", "error")  # silent, returns at once
 import settings  # Save restarts Nabra, but never while the notetaker records or writes a note
 with tempfile.TemporaryDirectory() as d:
-    old_here, settings.HERE = settings.HERE, d
+    old_data, config.DATA = config.DATA, d
     for lines, busy in (([], False), (["notetaker ON (mic + system audio)"], True),
                         (["notetaker ON", "notetaker OFF, transcribing..."], True),
                         (["notetaker ON", "notetaker OFF, transcribing...", "note saved: x.md", "copilot key down"], False)):
         with open(os.path.join(d, "nabra.log"), "w", encoding="utf-8") as f:
             f.write("".join(l + chr(10) for l in lines))
         assert settings.nabra_busy() is busy, lines
-    settings.HERE = old_here
+    config.DATA = old_data
 import effects
 from PIL import Image
 m = effects.rounded_mask(100, 120, 20)

@@ -349,7 +349,7 @@ def join_edit(prev, new, continues):
     return back, (new if new[:1] in ",،" else " " + new) + " "
 
 
-WORDS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "words.txt")
+WORDS_FILE = os.path.join(config.DATA, "words.txt")
 
 
 def with_words(prompt):
@@ -994,7 +994,7 @@ class Notetaker:
 
 def main():
     if sys.stdout is None:  # started with pythonw (no console): keep a log so failures are visible
-        sys.stdout = sys.stderr = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "nabra.log"),
+        sys.stdout = sys.stderr = open(os.path.join(config.DATA, "nabra.log"),
                                        "a", encoding="utf-8", buffering=1)
     ctypes.windll.kernel32.CreateMutexW(None, False, "NabraSingleInstance")
     if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS: a second copy would paste twice

@@ -5,7 +5,12 @@ try:
 except ImportError:  # not Windows: sounds are simply silent
     winsound = None
 
-PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+# your files (config.json, nabra.log, words.txt): beside the code, or for the installed app (whose own folder is
+# read-only in the Store version) in %LOCALAPPDATA%\Nabra
+DATA = (os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "Nabra") if getattr(sys, "frozen", False)
+        else os.path.dirname(os.path.abspath(__file__)))
+os.makedirs(DATA, exist_ok=True)
+PATH = os.path.join(DATA, "config.json")
 DEFAULTS = {
     "api_key": "",                 # empty: the GEMINI_API_KEY / GOOGLE_API_KEY environment variable is used
     "dictate_key": 110, "dictate_name": "Copilot",          # scan codes: physical keys, any keyboard layout

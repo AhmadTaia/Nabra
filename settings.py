@@ -291,7 +291,7 @@ def nabra_running():
 def nabra_busy():
     """True while the notetaker is recording or still writing a note (from nabra.log): a restart would lose it."""
     try:
-        path = os.path.join(HERE, "nabra.log")
+        path = os.path.join(config.DATA, "nabra.log")
         with open(path, encoding="utf-8", errors="replace") as f:
             f.seek(max(0, os.path.getsize(path) - 20000))
             lines = f.read().splitlines()
