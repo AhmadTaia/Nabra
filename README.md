@@ -17,7 +17,7 @@ Nabra only needs your own Gemini API key, and the free tier is enough for dictat
 1. Download **[Install-Nabra.bat](https://github.com/AhmadTaia/Nabra/releases/latest/download/Install-Nabra.bat)** (Windows 10 or 11).
 2. Double-click it. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.
 
-It gets Python if you don't have it, installs the latest Nabra, and starts it. The settings window then asks for your free Gemini key (see below), and pressing **Save** adds Nabra to your Start menu. To update later, run the same file again: your settings are kept.
+It downloads Nabra (about 35 MB, with its own copy of Python and everything it needs, so there is nothing else to install), adds **Nabra** and **Nabra Settings** to your Start menu, and starts it. The settings window then asks for your free Gemini key (see below). To update later, run the same file again: your settings are kept.
 
 [ffmpeg](https://ffmpeg.org/download.html) on your PATH is optional: without it, notes keep their recording as WAV instead of MP3.
 
