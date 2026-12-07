@@ -265,6 +265,8 @@ def toggle_art(pos, state=None):
 
 def add_shortcuts():
     """Start menu entries "Nabra" and "Nabra Settings" with the logo, made once if missing: both a search away."""
+    if getattr(sys, "frozen", False):  # installed: the installer made them (and removes them on uninstall)
+        return
     folder = os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs")
     pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
     pythonw = pythonw if os.path.exists(pythonw) else sys.executable
@@ -306,10 +308,11 @@ def nabra_busy():
 
 
 def restart_nabra():
-    """Stop the running Nabra (only the pythonw running nabra.py, not this window) and start it again."""
+    """Stop the running Nabra (only the process running nabra, not this window) and start it again."""
+    which = ("Name = 'Nabra.exe'\" | Where-Object { $_.CommandLine -notlike '*--settings*' }" if getattr(sys, "frozen", False)
+             else "Name like 'python%'\" | Where-Object { $_.CommandLine -like '*nabra.py*' }")
     subprocess.run(["powershell", "-NoProfile", "-Command",
-                    "Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | "
-                    "Where-Object { $_.CommandLine -like '*nabra.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"],
+                    f"Get-CimInstance Win32_Process -Filter \"{which} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}"],
                    timeout=30, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
     for _ in range(50):  # the old copy's single-instance lock goes when it exits
         if not nabra_running():
@@ -319,8 +322,7 @@ def restart_nabra():
 
 
 def start_nabra():
-    pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-    subprocess.Popen([pythonw if os.path.exists(pythonw) else sys.executable, os.path.join(HERE, "nabra.py")], cwd=HERE)
+    subprocess.Popen(config.launch("nabra"), cwd=HERE)
 
 
 def check_key(key):
@@ -1038,7 +1040,11 @@ class Settings:
         wait()
 
 
-if __name__ == "__main__":
+def main():
     ctypes.windll.kernel32.CreateMutexW(None, False, "NabraSettingsWindow")
     if ctypes.windll.kernel32.GetLastError() != 183:  # already open (a second click on Nabra): keep just the one window
         Settings().top.mainloop()
+
+
+if __name__ == "__main__":
+    main()

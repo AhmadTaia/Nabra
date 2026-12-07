@@ -1,5 +1,5 @@
 """Nabra's settings: config.json beside the code (git ignores it). Edit it with settings.py (Nabra Settings.bat)."""
-import json, os, re
+import json, os, re, sys
 try:
     import winsound
 except ImportError:  # not Windows: sounds are simply silent
@@ -33,6 +33,16 @@ def play(sound, event):
     """Blocks while it plays, like winsound.Beep."""
     for freq, ms in SOUNDS.get(sound, SOUNDS["classic"]).get(event, ()):
         winsound and winsound.Beep(freq, ms)
+
+
+def launch(part):
+    """Command that starts a part of Nabra ("nabra" or "settings") without a console: the installed Nabra.exe
+    (app.py bundled) with --settings for the window, or pythonw running the script when run from the code."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable] + ["--settings"] * (part == "settings")
+    pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    return [pythonw if os.path.exists(pythonw) else sys.executable,
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), part + ".py")]
 
 
 def load():

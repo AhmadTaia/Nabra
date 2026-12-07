@@ -999,10 +999,10 @@ def main():
     ctypes.windll.kernel32.CreateMutexW(None, False, "NabraSingleInstance")
     if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS: a second copy would paste twice
         # opened again (taskbar, Start, desktop): Nabra has no window of its own, so show its settings instead
-        subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.py")])
+        subprocess.Popen(config.launch("settings"))
         sys.exit("Nabra is already running: opened the settings window.")
     if not API_KEY:  # first run: the settings window asks for the key, then starts Nabra again
-        subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.py")])
+        subprocess.Popen(config.launch("settings"))
         sys.exit("No Gemini API key yet: opened the settings window.")
     keyboard.hook(shortcut_blocker(Notetaker().toggle), suppress=True)
     keyboard.hook(on_any_key)

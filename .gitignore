@@ -11,3 +11,4 @@ nabra.log
 __pycache__/
 *.pyc
 graphify-out/
+build/
