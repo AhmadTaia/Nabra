@@ -87,35 +87,64 @@ Transcript:
 
 HOST = "generativelanguage.googleapis.com"
 IDLE_RECONNECT = 45  # seconds; Google drops idle connections, so reopen before the next dictation needs it
-_local = threading.local()  # one kept-alive HTTPS connection per thread (dictation and notetaker run in parallel)
+# Connections are checked out exclusively. The mic loop never waits on DNS or TLS.
+_idle, _idle_lock = [], threading.Lock()
 
 
-def warm():
-    """Open (or refresh an idle) connection ahead of time: saves the TLS handshake on the next request."""
-    conn = getattr(_local, "conn", None)
-    if conn and time.time() - _local.used < IDLE_RECONNECT:
-        return
-    if conn:
-        conn.close()
-    _local.conn = None
-    conn = http.client.HTTPSConnection(HOST, timeout=10)  # short connect timeout
+def _prune():
+    # Called under the lock. Oldest first, newest checked out first.
+    while _idle and time.monotonic() - _idle[0][0] >= IDLE_RECONNECT:
+        _idle.pop(0)[1].close()
+
+
+def _connect():
+    conn = http.client.HTTPSConnection(HOST, timeout=10)
     conn.connect()
-    conn.sock.settimeout(60)  # but give Gemini up to 60 s to answer
-    _local.conn, _local.used = conn, time.time()
+    conn.sock.settimeout(60)
+    return conn
+
+
+def _release(conn):
+    with _idle_lock:
+        _prune()
+        if conn.sock:
+            if len(_idle) == 4:
+                _idle.pop(0)[1].close()
+            _idle.append((time.monotonic(), conn))
+            return
+    conn.close()
+
+
+def _checkout():
+    with _idle_lock:
+        _prune()
+        if _idle:
+            return _idle.pop()[1]
+    return _connect()
+
+
+def _prime(count):
+    with _idle_lock:
+        _prune()
+        if sum(time.monotonic() - used < IDLE_RECONNECT - 10 for used, _ in _idle) >= count:
+            return
+    try:
+        _release(_connect())
+    except OSError:
+        pass  # offline: the request itself will report any error
 
 
 def _post(model, body):
-    warm()
+    conn = _checkout()
     try:
-        _local.conn.request("POST", f"/v1beta/models/{model}:generateContent", body,
-                            {"Content-Type": "application/json", "x-goog-api-key": API_KEY})
-        r = _local.conn.getresponse()
+        conn.request("POST", f"/v1beta/models/{model}:generateContent", body,
+                     {"Content-Type": "application/json", "x-goog-api-key": API_KEY})
+        r = conn.getresponse()
         raw = r.read()
-    except (http.client.HTTPException, OSError):
-        _local.conn.close()
-        _local.conn = None
+    except Exception:
+        conn.close()
         raise
-    _local.used = time.time()
+    _release(conn)
     return r.status, raw
 
 
@@ -224,15 +253,17 @@ def streamed(parts, models, on_text):
     ordered, events, conns = list(_active_models(models)), queue.Queue(), []
 
     def run(i, model):
-        conn = http.client.HTTPSConnection(HOST, timeout=10)
-        conns.append(conn)
         try:
+            conn = _checkout()
+            conns.append(conn)
+            conn.sock.settimeout(10)
             conn.request("POST", f"/v1beta/models/{model}:streamGenerateContent?alt=sse", body,
                          {"Content-Type": "application/json", "x-goog-api-key": API_KEY})
             r = conn.getresponse()
             if r.status != 200:
                 return events.put((i, "error", f"HTTP {r.status}"))
-            conn.sock.settimeout(30)
+            if conn.sock:
+                conn.sock.settimeout(30)
             for line in r:  # server-sent events: "data: {json}" lines
                 if line.startswith(b"data:"):
                     chunk = json.loads(line[5:])
@@ -514,8 +545,10 @@ def ask(audio, stream=False):
     image, sources = str(route.get("image") or "").strip(), [str(x) for x in (route.get("sources") or [])[:2]]
     answer.prefetch_lookups([("img", image)] * bool(image) + [("src", x) for x in sources])  # load during the answer
     ready = str(route.get("answer") or "").strip() if not route.get("topics") else ""  # timeless: answered in the 1st call
-    if stream and not ready and route.get("only_table") is not True:
+    if stream and route.get("only_table") is not True:
         answer.open_stream(q, image)  # the card opens now, with the question; the answer types in while the data loads
+        if ready:
+            answer.stream_text(ready)  # show the answer before pictures and citations finish
     data, links, panels = live.gather(route.get("topics") or [], route.get("search") or q, route.get("place") or "")
     answer.prefetch(panels)  # logos and headshots load while Gemini writes the answer
     if route.get("only_table") is True and panels:  # "PL standings": just the tables, no text (and no 2nd call)
@@ -785,26 +818,28 @@ def mic_reader(rec):
 
 def listen(rec):
     """Wait for the hotkey while keeping a short pre-roll, then record until it is released."""
-    read, pre, next_warm = mic_reader(rec), collections.deque(maxlen=PRE_ROLL), 0.0
+    read, pre = mic_reader(rec), collections.deque(maxlen=PRE_ROLL)
     while not held():
         pre.append(read())
         if any(ctypes.windll.user32.GetAsyncKeyState(b) for b in (1, 2)):  # a mouse click may have moved the cursor
             _last["typed"] = True
-        if time.time() >= next_warm:
-            try:
-                warm()  # keep the Gemini connection open so the next dictation skips the handshake
-            except OSError:
-                next_warm = time.time() + 15  # offline: don't block the key loop retrying every frame
     state["mode"] = "recording"
+    primed = 0
     chunks, held_samples = list(pre), 0
     while held():
         if not state["ask"] and MODES["ask"] and not ASK_SCAN and alt_down():  # Alt pressed a moment after the key still counts
             state["ask"] = _lang["talk"] = True
             print("alt pressed during hold: ask mode")
+        # Prepare a socket for each racing request, in parallel with speech.
+        while primed < (2 if state["ask"] else 1):
+            primed += 1
+            _hedge.submit(_prime, primed)
         chunk = read()
         chunks.append(chunk)
         held_samples += len(chunk)
         feed(chunk)
+    if held_samples >= RATE * MIN_SECONDS and not _last["erase"]:
+        state["mode"] = "working"  # before the audio device is torn down
     return chunks, held_samples
 
 
@@ -840,7 +875,6 @@ def dictate_loop():
             if _last["erase"]:
                 pass  # Nabra+Backspace: the key hook erases, nothing to transcribe
             elif state["ask"] and held_samples >= RATE * MIN_SECONDS:
-                state["mode"] = "working"
                 started = time.time()
                 try:
                     question, reply, panels = ask(to_audio(chunks), stream=True)
@@ -854,7 +888,6 @@ def dictate_loop():
                     answer.end_stream()
                     beep("error")
             elif held_samples >= RATE * MIN_SECONDS:  # a quick tap does nothing; only a real hold dictates
-                state["mode"] = "working"
                 audio, prev = to_audio(chunks), previous_dictation()
                 continues, text = transcribe_after(audio, prev) if prev else (False, transcribe(audio))
                 print("dictated:", text, "(joined to previous)" if continues else "",  # levels help tune the voice check

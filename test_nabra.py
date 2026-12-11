@@ -129,6 +129,22 @@ assert nabra.gemini([{"text": "x"}], ("m1", "m2")) == "Ok." and seen_models == [
 nabra._exhausted.clear()
 nabra._post = real_post
 
+from unittest.mock import Mock, patch
+sockets = [Mock() for _ in range(6)]
+with patch.object(nabra, "_connect", side_effect=sockets) as connect:
+    nabra._prime(1)
+    nabra._prime(2)
+    nabra._prime(2)
+    assert connect.call_count == 2
+    assert nabra._checkout() is sockets[1]
+    for sock in sockets[2:]:
+        nabra._release(sock)
+    sockets[0].close.assert_called_once()
+    assert nabra._checkout() is sockets[-1]
+    with patch.object(nabra.time, "monotonic", return_value=nabra.time.monotonic() + 60):
+        nabra._prune()
+    assert not nabra._idle
+
 import os, tempfile
 nabra.WORDS_FILE = os.path.join(tempfile.mkdtemp(), "words.txt")
 assert nabra.with_words("P.") == "P."  # no word list: prompt unchanged
@@ -148,6 +164,9 @@ assert b > g and r > g  # purple glow while speaking
 notes = pill.render(26 * pill.S, 13 * pill.S, "notes", 1.0, 0.5, True)
 assert notes[pill.H // 2 - int(11 * pill.S), pill.W // 2, 3] > 200  # notes mode is the full-size pill, not the dot
 
+frames = [pill.render(44 * pill.S, 14 * pill.S, "working", t, 0, False, ask=True) for t in (0, .25, .5)]
+assert all(np.array_equal(f[..., 3], frames[0][..., 3]) for f in frames)
+assert all(np.max(np.abs(f.astype(int) - frames[0])) > 80 for f in frames[1:])
 # taskbar slide: the pill's floor rides the taskbar's real edge down, and leads it up
 class FakeUser32:
     top = 1032
@@ -235,6 +254,13 @@ assert nabra.ask(np.zeros(RATE, np.float32)) == ("", "", [])  # nothing asked: n
 prompts.clear()
 nabra.gemini = lambda parts, models, json_mode=False: prompts.append(json_mode) or '{"q": "What is pi?", "topics": [], "answer": "About 3.14."}'
 assert nabra.ask(np.zeros(RATE, np.float32))[1].startswith("About 3.14.") and set(prompts) == {True}  # timeless: no answer call (the route call races 2 models)
+events = []
+old_open, old_text = nabra.answer.open_stream, nabra.answer.stream_text
+nabra.answer.open_stream = lambda q, image: events.append(q)
+nabra.answer.stream_text = events.append
+nabra.ask(np.zeros(RATE, np.float32), stream=True)
+assert events == ["What is pi?", "About 3.14."]
+nabra.answer.open_stream, nabra.answer.stream_text = old_open, old_text
 # follow-ups: the last question and answer ride along with the next route call, for 10 minutes
 seen = []
 nabra.gemini = lambda parts, models, json_mode=False: seen.append(str(parts)) or '{"q": "How many digits?", "topics": [], "answer": "Infinite."}'

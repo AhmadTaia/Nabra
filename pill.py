@@ -49,7 +49,7 @@ def set_colors(colors, defaults):
     for mode, color in colors.items():
         if color.lower() != defaults[mode]:  # the default keeps the hand-tuned original hues
             HUES[mode] = hues(color)
-SIZES = {"idle": (19, 5.5), "recording": (30, 16), "working": (30, 16), "notes": (26, 13)}  # half w/h, 96-dpi px
+SIZES = {"idle": (19, 5.5), "recording": (30, 16), "working": (44, 14), "notes": (26, 13)}  # half w/h, 96-dpi px
 MARGIN = 10  # gap between the pill and the screen bottom / taskbar, 96-dpi px
 
 _py, _px = np.mgrid[0:H, 0:W].astype(np.float32)
@@ -92,6 +92,19 @@ def render(hw, hh, mode, t, level, notes, bands=(0.0, 0.0, 0.0), ask=False):
         blob = np.exp(-((_px - bx) / (hw * 0.55)) ** 2 - ((_py - by) / (hh * 0.8)) ** 2) * (0.25 + 0.35 * level)
         light = np.clip(glow * 0.95 + blob, 0, 1)
         rgb = rgb + (color - rgb) * (light * inner)[..., None]
+        if mode == "working":
+            # Release pulse, then a travelling wave of five rounded lights.
+            pulse = math.exp(-t * 7)
+            sweep = np.exp(-((u - 1.25 * math.sin(t * 4 - 1.1)) / 0.38) ** 2)
+            shine = (0.34 * pulse + 0.32 * sweep * glow) * inner
+            rgb += (255 - rgb) * shine[..., None]
+            for i in range(-2, 3):
+                crest = (0.5 + 0.5 * math.cos(8 * t - i * 0.86)) ** 3
+                height = hh * (0.06 + 0.34 * crest)
+                dx = _px - i * min(hw * 0.19, 7 * S)
+                dist = np.hypot(dx, np.maximum(abs(_py) - height, 0))
+                bar = np.clip(1.55 * S + 0.5 - dist, 0, 1) * inner
+                rgb += (255 - rgb) * (bar * (0.72 + 0.28 * crest))[..., None]
     if notes:  # small red dot at the left end while the notetaker records
         r = min(2.5 * S, hh * 0.55)
         dot = np.clip(0.5 - (np.hypot(_px + hw - max(hh, 3.5 * S), _py) - r), 0, 1) * inner
@@ -211,8 +224,13 @@ class Pill:
         key = (shown, state["ask"], round(self.hw, 1), round(self.hh, 1), self.pos.y)
         if shown == "idle" and key == self.last:
             return  # nothing moves: skip the redraw entirely
+        phase = time.monotonic()
+        if shown == "working":
+            if not self.last or self.last[0] != shown:
+                self.release = phase
+            phase -= self.release
         self.last = key
-        frame = render(self.hw, self.hh, shown, time.time(), self.level, notes, self.bands, state["ask"])
+        frame = render(self.hw, self.hh, shown, phase, self.level, notes, self.bands, state["ask"])
         ctypes.memmove(self.bits, frame.ctypes.data, frame.nbytes)
         user32.UpdateLayeredWindow(self.hwnd, ctypes.c_void_p(self.screen_dc), ctypes.byref(self.pos),
                                    ctypes.byref(wt.SIZE(W, H)), ctypes.c_void_p(self.mem_dc),

@@ -948,7 +948,7 @@ class Card:
             self.typing = False
             effects.fine_timer(False)
             return
-        self.shown += max(2, backlog // 12)
+        self.shown += min(backlog, max(5, backlog // 6))
         self.c.itemconfigure(self.stream_item, text=self.full[:self.shown], fill=TEXT)
         self.bottom = self.c.bbox(self.stream_item)[3] + self.offset + PAD
         self.c.configure(scrollregion=(0, 0, W, max(H, self.bottom)))
@@ -1073,7 +1073,7 @@ def _ui():
             card = Card(root, job[1], [("stream", "")]) if job[0] == "open" else Card(root, *job[1:])
             if job[0] == "open" and job[2]:
                 card.stream_picture(job[2])
-        root.after(40, poll)
+        root.after(16 if card and card.stream_item else 40, poll)
     poll()
     root.mainloop()
 
